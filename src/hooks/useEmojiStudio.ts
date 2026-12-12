@@ -14,6 +14,8 @@ import {
   loadSamplePreset,
   type SampleId,
 } from '../lib/loaders';
+import { captureProject, packMask, PROJECT_EXTENSION, type Project, type RestoredProject } from '../lib/projects/project';
+import { useProjectRecovery } from './useProjectRecovery';
 import { runAiSubjectCutout } from '../lib/processing/aiCutout';
 import {
   detectDominantCornerColor,
@@ -52,6 +54,7 @@ import type {
   LoadedMedia,
   PngExportResult,
   PreviewTheme,
+  StudioMedia,
   StudioTab,
 } from '../types/emoji';
 
@@ -75,7 +78,7 @@ const ENCODING_SETTING_KEYS: ReadonlyArray<keyof EditorSettings> = [
 ];
 
 export function useEmojiStudio() {
-  const [media, setMedia] = useState<LoadedMedia | null>(null);
+  const [media, setMedia] = useState<StudioMedia | null>(null);
   const [settings, setSettings] = useState<EditorSettings>(() =>
     createDefaultSettings('custom_emoji'),
   );
@@ -200,135 +203,126 @@ export function useEmojiStudio() {
   }, []);
 
   const applyNewMedia = useCallback(
-    (loaded: LoadedMedia, options?: { openInitialCrop?: boolean | 'auto' }) => {
+    (loaded: StudioMedia, restored?: RestoredProject) => {
       if (!canReplaceEdits()) {
         loaded.dispose?.();
         return;
       }
-      const cropOption = options?.openInitialCrop ?? 'auto';
-      const nextSettings = createDefaultSettings(loaded.baseName);
-      let opaqueDetected = false;
-
-      const ctx = loaded.canvas.getContext('2d', { willReadFrequently: true });
-      if (ctx) {
-        const data = ctx.getImageData(0, 0, loaded.width, loaded.height).data;
-        opaqueDetected = hasOpaqueBackgroundRgba(data, loaded.width, loaded.height);
-        const cornerColor = detectDominantCornerColor(
-          data,
-          loaded.width,
-          loaded.height,
-        );
-        if (cornerColor) {
-          nextSettings.bgColorHex = rgbToHex(
-            cornerColor.r,
-            cornerColor.g,
-            cornerColor.b,
+      const header = restored?.header;
+      const nextSettings = header?.settings ?? createDefaultSettings(loaded.baseName);
+      let openInitialCrop = false;
+      if (!header) {
+        const ctx = loaded.canvas.getContext('2d', { willReadFrequently: true });
+        if (ctx) {
+          const { width, height } = loaded;
+          const data = ctx.getImageData(0, 0, width, height).data;
+          const corner = detectDominantCornerColor(data, width, height);
+          if (corner) nextSettings.bgColorHex = rgbToHex(corner.r, corner.g, corner.b);
+          openInitialCrop = shouldAutoOpenInitialCrop(
+            width, height, hasOpaqueBackgroundRgba(data, width, height),
+            (loaded.frames?.length ?? 0) > 1,
           );
         }
+        if ((loaded.frames?.length ?? 0) > 1) nextSettings.animation = 'original';
+        nextSettings.emojiName = suggestEmojiName(loaded.baseName, nextSettings, loaded);
       }
 
-      const isAnimatedMultiFrame = Boolean(
-        loaded.format === 'gif' && loaded.frames && loaded.frames.length > 1,
+      const master = restored?.master ?? null;
+      const active = master && extractSubMaskFromMaster(
+        master, resolveEffectiveCropRect(nextSettings.cropRect, master.width, master.height),
       );
-      if (isAnimatedMultiFrame) {
-        nextSettings.animation = 'original';
-      }
-      const openInitialCrop =
-        cropOption === 'auto'
-          ? shouldAutoOpenInitialCrop(
-              loaded.width,
-              loaded.height,
-              opaqueDetected,
-              isAnimatedMultiFrame,
-            )
-          : cropOption;
-
-      nextSettings.emojiName = suggestEmojiName(loaded.baseName, nextSettings, loaded);
-
-      if (prevGifUrlRef.current) {
-        URL.revokeObjectURL(prevGifUrlRef.current);
-        prevGifUrlRef.current = null;
-      }
-      if (prevPngUrlRef.current) {
-        URL.revokeObjectURL(prevPngUrlRef.current);
-        prevPngUrlRef.current = null;
-      }
+      if (prevGifUrlRef.current) URL.revokeObjectURL(prevGifUrlRef.current);
+      if (prevPngUrlRef.current) URL.revokeObjectURL(prevPngUrlRef.current);
+      prevGifUrlRef.current = prevPngUrlRef.current = null;
       setGifResult(null);
       setPngResult(null);
       setEncodeError(null);
       setIsEncoding(!openInitialCrop);
-
       resetMaskState();
+      masterMaskRef.current = master;
+      setCutoutMask(active);
+      setMaskEditMode(header?.maskEditMode ?? false);
       setLastExport(null);
-      setIsCustomEmojiName(false);
-      setHasCustomDuration(false);
-      setSourceView('live');
-      setHasOpaqueBg(opaqueDetected);
+      setIsCustomEmojiName(header?.isCustomEmojiName ?? false);
+      setHasCustomDuration(header?.hasCustomDuration ?? false);
+      setSourceView(header?.sourceView ?? 'live');
+      if (header) setPreviewTheme(header.previewTheme);
       setMedia(loaded);
       setSettings(nextSettings);
       setLoadError(null);
       setEyedropperActive(false);
       setCropEditMode(openInitialCrop);
       setIsInitialCrop(openInitialCrop);
-      setActiveTab('editor');
+      setActiveTab(header?.activeTab ?? 'editor');
     },
     [resetMaskState, canReplaceEdits],
   );
 
+  // All input routes share a request id. A slow restore must not replace a
+  // later drop, and a rejected restore must leave the current document usable.
   const handleLoadFile = useCallback(
-    async (file: File) => {
+    async (input: File | SampleId | Project) => {
       const reqId = ++loadRequestIdRef.current;
       setLoadingFile(true);
       setLoadError(null);
+      let candidate: StudioMedia | undefined;
       try {
-        const loaded = await loadMediaFile(file);
+        let restored: RestoredProject | undefined;
+        if (typeof input === 'string') {
+          candidate = await loadSamplePreset(input);
+        } else if ('header' in input || input.name.toLowerCase().endsWith(PROJECT_EXTENSION)) {
+          const { decodeProject, restoreProject } = await import('../lib/projects/projectFile');
+          restored = await restoreProject('header' in input ? input : await decodeProject(input));
+          candidate = restored.media;
+        } else {
+          candidate = { ...await loadMediaFile(input), sourceFile: input };
+        }
         if (reqId !== loadRequestIdRef.current) {
-          loaded.dispose?.();
+          candidate.dispose?.();
           return;
         }
-        applyNewMedia(loaded);
+        applyNewMedia(candidate, restored);
       } catch (err) {
+        candidate?.dispose?.();
         if (reqId === loadRequestIdRef.current) {
-          setLoadError(
-            err instanceof Error ? err.message : 'ファイルの読み込みに失敗しました。',
-          );
+          setLoadError(err instanceof Error ? err.message : 'ファイルの読み込みに失敗しました。');
         }
       } finally {
-        if (reqId === loadRequestIdRef.current) {
-          setLoadingFile(false);
-        }
+        if (reqId === loadRequestIdRef.current) setLoadingFile(false);
       }
     },
     [applyNewMedia],
   );
 
   const handleLoadDemo = useCallback(
-    async (sampleId: SampleId = 'shark-vector') => {
-      const reqId = ++loadRequestIdRef.current;
-      setLoadingFile(true);
-      setLoadError(null);
-      try {
-        const demo = await loadSamplePreset(sampleId);
-        if (reqId !== loadRequestIdRef.current) {
-          demo.dispose?.();
-          return;
-        }
-        applyNewMedia(demo);
-      } catch (err) {
-        if (reqId === loadRequestIdRef.current) {
-          setLoadError(
-            err instanceof Error
-              ? err.message
-              : 'サンプルの読み込みに失敗しました。',
-          );
-        }
-      } finally {
-        if (reqId === loadRequestIdRef.current) {
-          setLoadingFile(false);
-        }
-      }
-    },
-    [applyNewMedia],
+    (sampleId: SampleId = 'shark-vector') => handleLoadFile(sampleId),
+    [handleLoadFile],
+  );
+
+  // Master mask writes always bump maskRevision, including in-place brush
+  // edits. Reuse the immutable planes while the user is adjusting sliders.
+  const maskBlob = useMemo(() => {
+    void maskRevision;
+    return packMask(masterMaskRef.current);
+  }, [maskRevision]);
+
+  const project = useMemo(() => media && !isInitialCrop ? captureProject(media, {
+    settings, isCustomEmojiName, hasCustomDuration, activeTab, previewTheme, sourceView, maskEditMode,
+  }, maskBlob) : null, [
+    media, isInitialCrop, settings, isCustomEmojiName, hasCustomDuration, activeTab,
+    previewTheme, sourceView, maskEditMode, maskBlob,
+  ]);
+
+  const markProjectSaved = useCallback(() => {
+    if (currentEditRef.current === edit) savedEditRef.current = edit;
+  }, [edit]);
+
+  const recovery = useProjectRecovery(
+    project,
+    cropEditMode ? 'トリミングを確定またはキャンセルしてから保存してください。'
+      : loadingFile || aiCutoutStatus.running ? '処理が完了してから保存してください。' : null,
+    markProjectSaved,
+    handleLoadFile,
   );
 
   const dismissLoadError = useCallback(() => {
@@ -473,7 +467,7 @@ export function useEmojiStudio() {
         const canvas = await media.renderPage(pageIndex);
         if (reqId !== loadRequestIdRef.current || !canReplaceEdits()) return;
         resetMaskState();
-        const nextMedia: LoadedMedia = {
+        const nextMedia: StudioMedia = {
           ...media,
           canvas,
           width: canvas.width,
@@ -1293,6 +1287,7 @@ export function useEmojiStudio() {
     zipProgress,
     handleLoadFile,
     handleLoadDemo,
+    recovery,
     updateSettings,
     selectAnimation,
     togglePsdLayer,

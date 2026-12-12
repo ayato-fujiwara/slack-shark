@@ -13,6 +13,7 @@ import { ExportToast } from './components/ExportToast';
 import { InspectorDock } from './components/InspectorDock';
 import { MaskEditorCanvas } from './components/MaskEditorCanvas';
 import { MotionPresetDock } from './components/MotionPresetDock';
+import { ResumeProject } from './components/ProjectControls';
 import {
   ONBOARDING_SEEN_KEY,
   OnboardingTour,
@@ -33,6 +34,7 @@ function markOnboardingSeen() {
 
 export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const projectInputRef = useRef<HTMLInputElement | null>(null);
   const [tourPhase, setTourPhase] = useState<OnboardingPhase>(() => {
     try {
       return localStorage.getItem(ONBOARDING_SEEN_KEY) === '1' ||
@@ -100,6 +102,7 @@ export function App() {
     zipProgress,
     handleLoadFile,
     handleLoadDemo,
+    recovery,
     updateSettings,
     selectAnimation,
     togglePsdLayer,
@@ -112,6 +115,13 @@ export function App() {
     dismissLastExport,
     notifyExportComplete,
   } = useEmojiStudio();
+
+  const showResume = !media && recovery.showResume;
+  const visibleTour = tourPhase === 'welcome' && (recovery.checking || showResume)
+    ? 'closed' : tourPhase;
+  useEffect(() => {
+    if (showResume && tourPhase === 'welcome') setTourPhase('closed');
+  }, [showResume, tourPhase]);
 
   const loadUserFile = useCallback(
     (file: File) => {
@@ -188,13 +198,14 @@ export function App() {
   };
 
   const handleGlobalDrop = (e: DragEvent<HTMLDivElement>) => {
-    if (!media) return;
+    if (!media && !showResume) return;
     e.preventDefault();
     const file = e.dataTransfer.files?.[0];
     if (file) loadUserFile(file);
   };
 
   const handleOpenHelp = () => {
+    if (showResume) recovery.startFresh();
     if (media) {
       setMaskEditMode(false);
       setActiveTab('editor');
@@ -241,24 +252,28 @@ export function App() {
     <div
       className="flex min-h-screen flex-col bg-[#0D0E10] text-[#E5E7EB] lg:h-screen lg:overflow-hidden"
       onDragOver={(e) => {
-        if (media) e.preventDefault();
+        if (media || showResume) e.preventDefault();
       }}
       onDrop={handleGlobalDrop}
     >
       <div
         className="flex min-h-0 flex-1 flex-col"
-        inert={tourPhase === 'welcome' || tourPhase === 'spotlight'}
+        inert={visibleTour === 'welcome' || visibleTour === 'spotlight'}
       >
       <input
         ref={fileInputRef}
         type="file"
-        accept=".ai,.psd,.png,.jpg,.jpeg,.heic,.heif,.gif,.svg,.webp,.pdf,image/*,image/heic,image/heif,application/pdf"
+        accept=".slackshark,.ai,.psd,.png,.jpg,.jpeg,.heic,.heif,.gif,.svg,.webp,.pdf,image/*,image/heic,image/heif,application/pdf"
         onChange={handleFileInput}
         className="hidden"
         aria-label="画像ファイルアップロード"
       />
+      <input ref={projectInputRef} type="file" accept=".slackshark" className="hidden"
+        aria-label="プロジェクトファイル" onChange={handleFileInput} />
 
       <TopBar
+        recovery={recovery}
+        onPickProject={() => projectInputRef.current?.click()}
         media={media}
         settings={settings}
         autoEmojiName={autoEmojiName}
@@ -288,6 +303,20 @@ export function App() {
         onDownloadZipPack={downloadStarterZip}
       />
 
+      {recovery.error && (
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-amber-800 bg-[#282018] px-3 py-2 text-xs text-amber-200">
+          <AlertCircle className="size-4 shrink-0" />
+          <span>{recovery.error}</span>
+          <button type="button" onClick={recovery.dismissError} aria-label="保存のお知らせを閉じる" className="ml-auto p-1">
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+      {recovery.notice && (
+        <div role="status" className="pointer-events-none fixed inset-x-4 bottom-6 z-50 mx-auto w-fit max-w-[90vw] truncate rounded-[4px] border border-[#343A45] bg-[#171A1F] px-4 py-3 text-xs text-white shadow-xl">
+          {recovery.notice}
+        </div>
+      )}
       {lastExport && (
         <ExportToast exportInfo={lastExport} onClose={dismissLastExport} />
       )}
@@ -331,7 +360,9 @@ export function App() {
         </div>
       )}
 
-      {!media ? (
+      {showResume ? (
+        <ResumeProject recovery={recovery} loading={loadingFile} />
+      ) : !media ? (
         <CanvasViewport
           media={null}
           prepared={null}
@@ -475,7 +506,7 @@ export function App() {
       </div>
 
       <OnboardingTour
-        phase={tourPhase}
+        phase={visibleTour}
         stepIndex={tourStep}
         onStepChange={setTourStep}
         onStartSampleTour={handleStartSampleTour}

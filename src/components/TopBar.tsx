@@ -9,6 +9,8 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { ProjectControls } from '../hooks/useProjectRecovery';
+import { ProjectMenu } from './ProjectControls';
 import { normalizeSlackShortcode } from '../lib/animations/registry';
 import {
   SAMPLE_PRESETS,
@@ -27,6 +29,8 @@ import type {
 } from '../types/emoji';
 
 interface TopBarProps {
+  recovery: ProjectControls;
+  onPickProject: () => void;
   media: LoadedMedia | null;
   settings: EditorSettings;
   autoEmojiName: string;
@@ -53,6 +57,8 @@ interface TopBarProps {
 }
 
 export function TopBar({
+  recovery,
+  onPickProject,
   media,
   settings,
   autoEmojiName,
@@ -190,9 +196,7 @@ export function TopBar({
             rel="noopener noreferrer"
             title={`Slack Shark ${APP_VERSION_TAG} のリリースノートを開く`}
             aria-label={`バージョン ${APP_VERSION_TAG}`}
-            className={`${
-              media ? 'hidden sm:inline-flex' : 'inline-flex'
-            } items-center whitespace-nowrap rounded-[2px] border border-[#2A2E37] bg-[#0D0E10] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[#9CA3AF] transition hover:border-[#414754] hover:text-[#E5E7EB]`}
+            className="hidden items-center whitespace-nowrap rounded-[2px] border border-[#2A2E37] bg-[#0D0E10] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[#9CA3AF] transition hover:border-[#414754] hover:text-[#E5E7EB] sm:inline-flex"
           >
             {APP_VERSION_TAG}
           </a>
@@ -209,6 +213,7 @@ export function TopBar({
             <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF]" />
             開く…
           </button>
+          <ProjectMenu recovery={recovery} hasMedia={!!media} onOpen={onPickProject} />
           <div ref={sampleMenuRef} className="relative shrink-0">
             <button
               type="button"
@@ -283,7 +288,7 @@ export function TopBar({
         </div>
 
         {media && (
-          <div className="hidden items-center gap-2 font-mono text-[11px] text-[#9CA3AF] 2xl:flex">
+          <div className="hidden min-w-0 items-center gap-2 font-mono text-[11px] text-[#9CA3AF] min-[1600px]:flex">
             <span className="h-3.5 w-px bg-[#26292E]" />
             <span className="max-w-[160px] truncate text-[#D1D5DB]">
               {media.fileName}
