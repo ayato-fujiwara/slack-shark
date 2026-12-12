@@ -15,6 +15,7 @@ export function ProjectMenu({ recovery, hasMedia, onOpen }: {
   const id = useId();
   const { autoStatus, enabled, saving, blocked } = recovery;
   const status = !enabled ? '自動保存オフ'
+    : recovery.conflict ? '別タブで更新されたため自動保存を停止中'
     : autoStatus === 'error' ? '自動保存できません'
     : autoStatus === 'pending' ? '自動保存中…'
     : autoStatus === 'saved' ? '自動保存済み' : '自動保存オン';
@@ -85,12 +86,12 @@ export function ProjectMenu({ recovery, hasMedia, onOpen }: {
           <div className="border-t border-[#30353D] px-2.5 pt-2.5 pb-1.5">
             <label className="flex cursor-pointer items-center gap-2 text-xs text-[#E5E7EB]">
               <input type="checkbox" checked={enabled} onChange={recovery.toggle}
-                disabled={recovery.checking || recovery.clearing} className="accent-[#2563EB]" />
+                disabled={recovery.checking || recovery.clearing || recovery.conflict} className="accent-[#2563EB]" />
               このブラウザに自動保存
             </label>
             <div role="status" className="mt-1.5 flex items-center gap-1 text-[11px] text-[#9CA3AF]">
               {autoStatus === 'saved' && <Check className="size-3 text-emerald-400" />}
-              {status}{enabled && ' · 元のファイルを含む直近の1件'}
+              {status}{enabled && !recovery.conflict && ' · 元のファイルを含む直近の1件'}
             </div>
           </div>
           {!hasMedia && recovery.draft && (

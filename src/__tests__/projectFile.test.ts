@@ -69,6 +69,14 @@ describe('editable Slack Shark projects', () => {
     else expect(restored.master?.aiAlpha).toBeNull();
   });
 
+  it('reuses a stored File so a second tab can resume without a write', async () => {
+    const project = captureProject(media(), editor(), null);
+    vi.mocked(loadMediaFile).mockResolvedValueOnce(media());
+    const { media: resumed } = await restoreProject(project);
+    expect(resumed.sourceFile).toBe(project.source);
+    expect(captureProject(resumed, editor(), null).source).toBe(project.source);
+  });
+
   it('renders the chosen PDF page before checking dimensions', async () => {
     const renderPage = vi.fn().mockResolvedValue(canvas);
     const pdf = media({ format: 'pdf', pageCount: 3, currentPage: 2, renderPage });

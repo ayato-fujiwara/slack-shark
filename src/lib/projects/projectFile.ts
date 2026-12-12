@@ -123,7 +123,8 @@ function uint32(n: number) {
 }
 
 function validateSizes(header: ProjectHeader, source: Blob, mask: Blob | null) {
-  if (source.size !== header.sourceBytes ||
+  if (!(source instanceof Blob) || source.size !== header.sourceBytes ||
+      (mask !== null && !(mask instanceof Blob)) ||
       (mask?.size ?? 0) !== header.width * header.height * header.maskChannels) throw invalid();
 }
 
@@ -164,7 +165,10 @@ export async function restoreProject(project: Project): Promise<RestoredProject>
   const header = validateHeader(project.header);
   const { width, height, fileName, type, page, layers, settings } = header;
   validateSizes(header, project.source, project.mask);
-  const sourceFile = new File([project.source], fileName, { type });
+  // IndexedDB preserves the original File. Reuse it so resuming is read-only
+  // and changing a setting doesn't write all of the image bytes again.
+  const sourceFile = project.source instanceof File && project.source.name === fileName &&
+    project.source.type === type ? project.source : new File([project.source], fileName, { type });
   const loaded = await loadMediaFile(sourceFile);
   try {
     if (page >= (loaded.pageCount ?? 1) || layers.length !== (loaded.psdLayers?.length ?? 0) ||
