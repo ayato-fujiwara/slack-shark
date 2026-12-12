@@ -173,29 +173,14 @@ export function TopBar({
       {/* Group 1: Brand & File Controls */}
       <div className="order-1 flex shrink-0 items-center gap-2">
         <div className="flex shrink-0 items-center gap-1.5">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            className="shrink-0 text-[#3B82F6]"
-            aria-hidden="true"
-          >
-            <rect
-              x="1"
-              y="1"
-              width="14"
-              height="14"
-              stroke="currentColor"
-              strokeWidth="1.4"
-            />
-            <path
-              d="M8 3.5V5M8 11V12.5M3.5 8H5M11 8H12.5"
-              stroke="currentColor"
-              strokeWidth="1.2"
-            />
-            <rect x="6.5" y="6.5" width="3" height="3" fill="currentColor" />
-          </svg>
+          <img
+            src={SAMPLE_SHARK_THUMB_URL}
+            alt="Slack Shark"
+            width={28}
+            height={28}
+            className="shrink-0 object-contain"
+            draggable={false}
+          />
           <span className="hidden whitespace-nowrap text-[11px] font-bold tracking-[0.08em] text-[#F3F4F6] uppercase sm:inline">
             Slack Shark
           </span>
