@@ -1,4 +1,4 @@
-import { Check, Crop, Maximize2, Square } from 'lucide-react';
+import { Check, Crop, Maximize2, Scan, Square } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -89,11 +89,15 @@ export function CropEditorCanvas({
     if (!ctx) return createFullCropRect(imgW, imgH);
     return findSubjectCrop(ctx.getImageData(0, 0, imgW, imgH).data, imgW, imgH);
   }, [uncroppedCanvas, initialCropRect, isInitialCrop, imgW, imgH]);
-  const [draftRect, setDraftRect] = useState(startingRect);
+  const hasAutoCrop = isInitialCrop && !initialCropRect;
+  // Keep the automatic suggestion available even if detection finishes mid-edit.
+  const [faceRect, setFaceRect] = useState<CropRect | null>(null);
+  const [manualRect, setManualRect] = useState<CropRect | null>(null);
+  const autoRect = faceRect ?? startingRect;
+  const draftRect = manualRect ?? autoRect;
   const [containerSize, setContainerSize] = useState({ width: 760, height: 500 });
   const [isDragging, setIsDragging] = useState(false);
   const [detecting, setDetecting] = useState(false);
-  const detectionRef = useRef<AbortController | null>(null);
 
   const stageAreaRef = useRef<HTMLDivElement | null>(null);
   const imageBoxRef = useRef<HTMLDivElement | null>(null);
@@ -115,16 +119,14 @@ export function CropEditorCanvas({
     dragRef.current = null;
     setIsDragging(false);
     setAspectMode('free');
-    setDraftRect(startingRect);
-    if (!isInitialCrop || initialCropRect) {
+    setManualRect(null);
+    setFaceRect(null);
+    if (!hasAutoCrop) {
       setDetecting(false);
       return;
     }
 
-    // Show the fast local estimate immediately. A late result must never replace
-    // a manual adjustment or a different image's selection.
     const controller = new AbortController();
-    detectionRef.current = controller;
     setDetecting(true);
     const timeout = window.setTimeout(() => {
       controller.abort();
@@ -135,7 +137,7 @@ export function CropEditorCanvas({
         ? null
         : detectFaceCrop(uncroppedCanvas, controller.signal))
       .then(rect => {
-        if (rect && !controller.signal.aborted) setDraftRect(rect);
+        if (rect && !controller.signal.aborted) setFaceRect(rect);
       })
       .catch(() => {
         // Offline or unsupported WebAssembly: keep the colour-based estimate.
@@ -147,14 +149,8 @@ export function CropEditorCanvas({
     return () => {
       controller.abort();
       window.clearTimeout(timeout);
-      detectionRef.current = null;
     };
-  }, [startingRect, isInitialCrop, initialCropRect, uncroppedCanvas]);
-
-  const stopDetection = () => {
-    detectionRef.current?.abort();
-    setDetecting(false);
-  };
+  }, [startingRect, hasAutoCrop, uncroppedCanvas]);
 
   // Draw the uncropped source canvas onto the display canvas
   useEffect(() => {
@@ -234,28 +230,32 @@ export function CropEditorCanvas({
   };
 
   const handleSelectAspect = (nextAspect: CropAspectMode) => {
-    stopDetection();
     setAspectMode(nextAspect);
     if (nextAspect === '1:1') {
-      setDraftRect((prev) => fitSquareCropRect(prev, imgW, imgH));
+      setManualRect(fitSquareCropRect(draftRect, imgW, imgH));
     }
   };
 
   const handleSelectFullImage = () => {
-    stopDetection();
     setAspectMode('free');
-    setDraftRect(createFullCropRect(imgW, imgH));
+    setManualRect(createFullCropRect(imgW, imgH));
   };
 
   const handleSelectCenterSquare = () => {
-    stopDetection();
     setAspectMode('1:1');
-    setDraftRect(fitSquareCropRect(createFullCropRect(imgW, imgH), imgW, imgH));
+    setManualRect(fitSquareCropRect(createFullCropRect(imgW, imgH), imgW, imgH));
+  };
+
+  const handleRestoreAutoCrop = () => {
+    setAspectMode('free');
+    setManualRect(null);
+    cropFrameRef.current?.focus({ preventScroll: true });
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    stopDetection();
+    // Freeze the visible selection until the first drag movement.
+    if (detecting) setManualRect(draftRect);
     const handleEl = (e.target as HTMLElement).closest<HTMLElement>(
       '[data-crop-handle]',
     );
@@ -315,7 +315,7 @@ export function CropEditorCanvas({
     if (drag.mode === 'resize') {
       const dx = imgX - drag.startImgX;
       const dy = imgY - drag.startImgY;
-      setDraftRect(
+      setManualRect(
         resizeCropRect(
           drag.startRect,
           drag.handle,
@@ -329,7 +329,7 @@ export function CropEditorCanvas({
     } else if (drag.mode === 'move') {
       const dx = imgX - drag.startImgX;
       const dy = imgY - drag.startImgY;
-      setDraftRect(moveCropRect(drag.startRect, dx, dy, imgW, imgH));
+      setManualRect(moveCropRect(drag.startRect, dx, dy, imgW, imgH));
     } else {
       if (!drag.active) {
         const dist = Math.hypot(
@@ -339,7 +339,7 @@ export function CropEditorCanvas({
         if (dist < 4) return;
         drag.active = true;
       }
-      setDraftRect(
+      setManualRect(
         marqueeCropRect(
           drag.anchorImgX,
           drag.anchorImgY,
@@ -365,6 +365,11 @@ export function CropEditorCanvas({
   const rightStartPct = leftPct + widthPct;
   const bottomStartPct = topPct + heightPct;
   const fullSelected = isFullImageCrop(draftRect, imgW, imgH);
+  const canRestoreAutoCrop = manualRect !== null && (
+    detecting || aspectMode !== 'free' ||
+    draftRect.x !== autoRect.x || draftRect.y !== autoRect.y ||
+    draftRect.width !== autoRect.width || draftRect.height !== autoRect.height
+  );
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#0D0E10]">
@@ -405,7 +410,7 @@ export function CropEditorCanvas({
             </button>
           </div>
 
-          <div className="flex items-center gap-1 sm:border-l sm:border-[#26292E] sm:pl-2">
+          <div className="flex flex-wrap items-center gap-1 sm:border-l sm:border-[#26292E] sm:pl-2">
             <button
               type="button"
               onClick={handleSelectCenterSquare}
@@ -414,10 +419,23 @@ export function CropEditorCanvas({
               <Square className="h-3 w-3 text-[#9CA3AF]" />
               中央 1:1
             </button>
+            {hasAutoCrop && (
+              <button
+                type="button"
+                onClick={handleRestoreAutoCrop}
+                disabled={!canRestoreAutoCrop}
+                title="被写体を自動認識した範囲に戻す"
+                className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[10px] font-medium text-[#D1D5DB] transition hover:border-[#414754] hover:bg-[#23272E] disabled:opacity-40"
+              >
+                <Scan className="h-3 w-3 text-[#9CA3AF]" />
+                自動認識に戻す
+              </button>
+            )}
             <button
               type="button"
               onClick={handleSelectFullImage}
               disabled={fullSelected}
+              title="画像全体を選択"
               className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[10px] font-medium text-[#D1D5DB] transition hover:border-[#414754] hover:bg-[#23272E] disabled:opacity-40"
             >
               <Maximize2 className="h-3 w-3 text-[#9CA3AF]" />
@@ -540,28 +558,27 @@ export function CropEditorCanvas({
             aria-label={`トリミング範囲 X ${draftRect.x} Y ${draftRect.y} 幅 ${draftRect.width} 高さ ${draftRect.height}。矢印キーで移動、Alt+矢印キーでサイズ調整`}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey) return;
-              if (e.key.startsWith('Arrow')) stopDetection();
               const step = e.shiftKey ? 10 : 1;
               const effAspect: CropAspectMode = e.shiftKey ? '1:1' : aspectMode;
               if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                 e.preventDefault();
                 const dx = e.key === 'ArrowLeft' ? -step : step;
                 if (e.altKey) {
-                  setDraftRect((prev) =>
-                    resizeCropRect(prev, 'e', dx, 0, imgW, imgH, effAspect),
+                  setManualRect(
+                    resizeCropRect(draftRect, 'e', dx, 0, imgW, imgH, effAspect),
                   );
                 } else {
-                  setDraftRect((prev) => moveCropRect(prev, dx, 0, imgW, imgH));
+                  setManualRect(moveCropRect(draftRect, dx, 0, imgW, imgH));
                 }
               } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
                 e.preventDefault();
                 const dy = e.key === 'ArrowUp' ? -step : step;
                 if (e.altKey) {
-                  setDraftRect((prev) =>
-                    resizeCropRect(prev, 's', 0, dy, imgW, imgH, effAspect),
+                  setManualRect(
+                    resizeCropRect(draftRect, 's', 0, dy, imgW, imgH, effAspect),
                   );
                 } else {
-                  setDraftRect((prev) => moveCropRect(prev, 0, dy, imgW, imgH));
+                  setManualRect(moveCropRect(draftRect, 0, dy, imgW, imgH));
                 }
               }
             }}
