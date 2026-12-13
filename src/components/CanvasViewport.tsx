@@ -22,7 +22,12 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { getAnimationMeta } from '../lib/animations/registry';
-import { renderEmojiFrame } from '../lib/animations/renderer';
+import {
+  renderEmojiFrame,
+  resolveRenderSource,
+  vectorRasterSize,
+  type RenderSource,
+} from '../lib/animations/renderer';
 import {
   decodeGifForPlayback,
   findFrameIndexAtTimeMs,
@@ -98,7 +103,8 @@ export function CanvasViewport({
   const [zoomPct, setZoomPct] = useState<100 | 200 | 300>(200);
   const [progress, setProgress] = useState(0);
   const [isDraggingOffset, setIsDraggingOffset] = useState(false);
-  const [wellSize, setWellSize] = useState({ width: 640, height: 480 });
+  const [wellSize, setWellSize] = useState({ width: 640, height: 480, pixelRatio: 1 });
+  const [detail, setDetail] = useState<{ base: PreparedSource; source: RenderSource } | null>(null);
   const [dismissedHintMedia, setDismissedHintMedia] =
     useState<LoadedMedia | null>(null);
 
@@ -212,14 +218,21 @@ export function CanvasViewport({
     const update = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setWellSize({ width: rect.width, height: rect.height });
+        setWellSize({
+          width: rect.width,
+          height: rect.height,
+          pixelRatio: window.devicePixelRatio || 1,
+        });
       }
     };
     update();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    observer?.observe(el);
+    window.addEventListener('resize', update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', update);
+    };
   }, [hasLoadedEditor]);
 
   const decodedGif = useMemo(() => {
@@ -236,6 +249,10 @@ export function CanvasViewport({
     settings.animation !== 'static' &&
     Boolean(decodedGif && decodedGif.frames.length > 0) &&
     !eyedropperActive;
+  const encodedStaticSrc =
+    settings.animation === 'static' ? pngResult?.url : undefined;
+  const showEncodedStaticImg =
+    sourceView === 'encoded' && Boolean(encodedStaticSrc) && !eyedropperActive;
 
   const meta = getAnimationMeta(settings.animation);
   const schedule = computeFrameSchedule(
@@ -293,9 +310,44 @@ export function CanvasViewport({
     if (!meta.isAnimated) setProgress(0);
   }, [meta.isAnimated]);
 
+  const displayPx = Math.round(128 * (zoomPct / 100));
+  const rawSplitPx = zoomPct === 100 ? 128 : zoomPct === 200 ? 192 : 288;
+  const maxSideBySidePx = Math.max(
+    128,
+    Math.floor(Math.min((wellSize.width - 56) / 2, wellSize.height - 96)),
+  );
+  const splitDisplayPx = Math.min(rawSplitPx, maxSideBySidePx);
+  const split = previewTheme === 'split' && !eyedropperActive;
+  // Live follows the display, up to 300% at 2x density. Encoded pixels stay at 1:1.
+  const stagePx = isEncodedGifView
+    ? 128
+    : Math.min(768, Math.round((split ? splitDisplayPx : displayPx) * wellSize.pixelRatio));
+  const liveRenderPx = Math.max(stagePx, settings.supersample ? 512 : 128);
+  const liveSource = rawPreparedForEyedropper ?? prepared;
+  const liveSettings = eyedropperActive
+    ? { ...settings, animation: 'static' as const, bgRemoveMode: 'none' as const }
+    : settings;
+  const vectorSize = liveSource && !isEncodedGifView && !showEncodedStaticImg
+    ? vectorRasterSize(liveSource, liveSettings, liveRenderPx)
+    : 0;
+
+  useEffect(() => {
+    // Keep the previous resolution during zoom, but never show pixels from a previous edit.
+    setDetail(current => vectorSize && current?.base === liveSource ? current : null);
+    if (!liveSource || !vectorSize) return;
+    let cancelled = false;
+    // Show the editing canvas immediately while PDF.js renders the requested region.
+    void resolveRenderSource(liveSource, vectorSize).then(source => {
+      if (!cancelled) setDetail({ base: liveSource, source });
+    }).catch(() => {
+      // The editing canvas remains usable. Export reports any persistent render error.
+    });
+    return () => { cancelled = true; };
+  }, [liveSource, vectorSize]);
+
   // Paint active frame (either decoded output GIF or live rendered frame) onto stage & Slack swatches
   useEffect(() => {
-    if (!prepared) return;
+    if (!liveSource || showEncodedStaticImg) return;
 
     let frameCanvas: CanvasImageSource;
     if (isEncodedGifView && decodedGif && decodedGif.frames.length > 0) {
@@ -326,19 +378,13 @@ export function CanvasViewport({
       }
       frameCanvas = scratch;
     } else {
-      const activeSource =
-        eyedropperActive && rawPreparedForEyedropper
-          ? rawPreparedForEyedropper
-          : prepared;
-      const activeSettings = eyedropperActive
-        ? { ...settings, animation: 'static' as const, bgRemoveMode: 'none' as const }
-        : settings;
-
+      const activeSource = detail?.base === liveSource ? detail.source : liveSource;
+      // Downsample just once when painting the targets, without applying 4x to the enlarged stage.
       frameCanvas = renderEmojiFrame(
         activeSource,
-        activeSettings,
+        { ...liveSettings, supersample: false },
         eyedropperActive ? 0 : progress,
-        { outputSize: 128, forGif: false },
+        { outputSize: liveRenderPx },
       );
     }
 
@@ -356,11 +402,11 @@ export function CanvasViewport({
       ctx.drawImage(frameCanvas, 0, 0, size, size);
     };
 
-    if (previewTheme === 'split' && !eyedropperActive) {
-      paint(splitDarkRef.current, 128);
-      paint(splitLightRef.current, 128);
+    if (split) {
+      paint(splitDarkRef.current, stagePx);
+      paint(splitLightRef.current, stagePx);
     } else {
-      paint(mainCanvasRef.current, 128);
+      paint(mainCanvasRef.current, stagePx);
     }
 
     paint(dark32Ref.current, 32);
@@ -370,11 +416,14 @@ export function CanvasViewport({
     paint(light22Ref.current, 22);
     paint(light16Ref.current, 16);
   }, [
-    prepared,
-    rawPreparedForEyedropper,
-    settings,
+    liveSource,
+    detail,
+    showEncodedStaticImg,
+    liveSettings,
     progress,
-    previewTheme,
+    split,
+    stagePx,
+    liveRenderPx,
     eyedropperActive,
     isEncodedGifView,
     decodedGif,
@@ -481,14 +530,6 @@ export function CanvasViewport({
     );
   }
 
-  const encodedStaticSrc =
-    settings.animation === 'static' ? pngResult?.url : undefined;
-  const showEncodedStaticImg =
-    sourceView === 'encoded' &&
-    settings.animation === 'static' &&
-    Boolean(encodedStaticSrc) &&
-    !eyedropperActive;
-
   const isAllPsdLayersHidden =
     media.format === 'psd' &&
     Boolean(media.psdLayers?.length) &&
@@ -498,14 +539,6 @@ export function CanvasViewport({
     (settings.animation === 'static'
       ? pngResult !== null && !pngResult.hasVisibleContent
       : gifResult !== null && !gifResult.hasVisibleContent);
-
-  const displayPx = Math.round(128 * (zoomPct / 100));
-  const rawSplitPx = zoomPct === 100 ? 128 : zoomPct === 200 ? 192 : 288;
-  const maxSideBySidePx = Math.max(
-    128,
-    Math.floor(Math.min((wellSize.width - 56) / 2, wellSize.height - 96)),
-  );
-  const splitDisplayPx = Math.min(rawSplitPx, maxSideBySidePx);
 
   const stageBgClass =
     previewTheme === 'light'
@@ -602,11 +635,11 @@ export function CanvasViewport({
     const rect = canvas.getBoundingClientRect();
     const px = Math.max(
       0,
-      Math.min(127, Math.floor(((e.clientX - rect.left) / rect.width) * 128)),
+      Math.min(canvas.width - 1, Math.floor(((e.clientX - rect.left) / rect.width) * canvas.width)),
     );
     const py = Math.max(
       0,
-      Math.min(127, Math.floor(((e.clientY - rect.top) / rect.height) * 128)),
+      Math.min(canvas.height - 1, Math.floor(((e.clientY - rect.top) / rect.height) * canvas.height)),
     );
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
@@ -884,7 +917,7 @@ export function CanvasViewport({
           </div>
         )}
 
-        {previewTheme === 'split' && !eyedropperActive ? (
+        {split ? (
           <div className="flex flex-wrap items-center justify-center gap-4 sm:flex-nowrap">
             <div className="flex flex-col items-center gap-1.5">
               <div

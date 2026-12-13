@@ -1,4 +1,7 @@
 import { expect, test } from '@playwright/test';
+import { getAnimationMeta, MOTION_PRESETS } from '../src/lib/animations/registry';
+
+const choices = [...MOTION_PRESETS, getAnimationMeta('spin')];
 
 for (const touch of [false, true]) {
   test.describe(touch ? 'タップ' : 'マウスオーバー', () => {
@@ -6,7 +9,7 @@ for (const touch of [false, true]) {
       test.use({ viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true });
     }
 
-    test('左上のサメだけが16通りに動き、1周後は元のロゴに戻る', async ({ page }) => {
+    test(`左上のサメだけが${choices.length}通りに動き、1周後は元のロゴに戻る`, async ({ page }) => {
       // The header can be interactive before the logo PNG arrives on a cold load.
       let releaseImage!: () => void;
       const pendingImage = new Promise<void>(resolve => { releaseImage = resolve; });
@@ -29,24 +32,26 @@ for (const touch of [false, true]) {
       await page.clock.install({ time: now });
       await page.clock.pauseAt(now + 10_000);
       const frames = new Set<string>();
-      for (let i = 0; i < 16; i++) {
+      for (const [i, preset] of choices.entries()) {
         // Sample every random choice deterministically, including both spin directions.
-        await page.evaluate(value => { Math.random = () => value; }, (i + 0.5) / 16);
+        await page.evaluate(value => { Math.random = () => value; }, (i + 0.5) / choices.length);
         if (touch) await logo.tap();
         else await logo.hover();
         if (i === 0) releaseImage();
         await expect(animation).toBeVisible();
         const start = await frame();
-        await page.clock.fastForward(100);
+        const duration = Math.round(preset.defaultDurationSec * 1000);
+        const sampleAt = Math.round(duration * 0.2);
+        await page.clock.fastForward(sampleAt);
         const moving = await frame();
-        expect(moving, `motion ${i + 1}`).not.toBe(start);
+        expect(moving, preset.label).not.toBe(start);
         frames.add(moving);
-        await page.clock.fastForward(2000);
+        await page.clock.fastForward(duration - sampleAt + 50);
         await expect(animation).toBeHidden();
         await expect(logo).toHaveCSS('opacity', '1');
         if (!touch) await page.mouse.move(0, 0);
       }
-      expect(frames.size).toBe(16);
+      expect(frames.size).toBe(choices.length);
       expect(actions).toEqual([]);
       expect(await page.pageErrors()).toEqual([]);
     });

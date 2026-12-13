@@ -3,6 +3,7 @@ import { findFrameIndexAtTimeMs } from '../export/gifDecoder';
 import type { AlphaBBox, EnclosingCircle } from '../processing/geometry';
 import { applyHueShiftRgba } from '../processing/imageEffects';
 import type { PreparedSource } from '../processing/preprocess';
+import { paintMotionLayers } from './motionEffects';
 import { getAnimationMeta } from './registry';
 import { computeAnimationFrameState } from './renderer';
 
@@ -182,6 +183,8 @@ export function drawMotionTileFrame(
     paintPass(-dx, 0.55, 'hue-rotate(170deg) saturate(180%)');
     paintPass(dx, 0.55, 'hue-rotate(300deg) saturate(180%)');
     paintPass(0, 1, hueFilter);
+  } else if (animState.effect) {
+    paintMotionLayers(ctx, pixelSize, animState.effect, paintPass);
   } else {
     paintPass(0, 1, hueFilter);
   }

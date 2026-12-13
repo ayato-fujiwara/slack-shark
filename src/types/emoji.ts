@@ -28,6 +28,11 @@ export interface SourceFrame {
   delayMs: number;
 }
 
+/** Region in the editing canvas's coordinates, with pixels per editing unit. */
+export interface VectorRegion extends CropRect {
+  scale: number;
+}
+
 export interface LoadedMedia {
   fileName: string;
   baseName: string;
@@ -38,7 +43,7 @@ export interface LoadedMedia {
   frames?: SourceFrame[];
   pageCount?: number;
   currentPage?: number;
-  renderPage?: (pageIndex: number) => Promise<HTMLCanvasElement>;
+  renderPage?: (pageIndex: number, region?: VectorRegion) => Promise<HTMLCanvasElement>;
   psdLayers?: PsdLayerItem[];
   psdCompositeCanvas?: HTMLCanvasElement;
   dispose?: () => void;
@@ -59,13 +64,22 @@ export type AnimationId =
   | 'bounce'
   | 'nod'
   | 'heartbeat'
+  | 'bow'
+  | 'check'
+  | 'thinking'
   | 'shake'
   | 'zoom'
   | 'glitch'
   | 'peek'
+  | 'dash'
+  | 'sweat'
+  | 'flatten'
   | 'party'
   | 'rainbow'
   | 'sparkle'
+  | 'hearts'
+  | 'confetti'
+  | 'dive'
   | 'original';
 
 export type AnimationCategory =

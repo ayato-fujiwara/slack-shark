@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import lockfile from '../../package-lock.json';
+import manifest from '../../.release-please-manifest.json';
 import {
   APP_RELEASE_URL,
   APP_VERSION,
@@ -6,6 +8,12 @@ import {
 } from '../lib/version';
 
 describe('application version metadata', () => {
+  it('keeps the release manifest and lockfile in sync with the displayed version', () => {
+    expect(manifest['.']).toBe(APP_VERSION);
+    expect(lockfile.version).toBe(APP_VERSION);
+    expect(lockfile.packages[''].version).toBe(APP_VERSION);
+  });
+
   it('injects a valid SemVer version from package.json via Vite define', () => {
     expect(APP_VERSION).not.toBe('0.0.0');
     expect(APP_VERSION).toMatch(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/);

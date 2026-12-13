@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { MOTION_PRESETS } from '../lib/animations/registry';
 import { SAMPLE_SHARK_THUMB_URL } from '../lib/loaders/sampleLoader';
 
 export const ONBOARDING_SEEN_KEY = 'slack-shark:onboarding-v1';
@@ -30,7 +31,7 @@ const TOUR_STEPS: readonly TourStep[] = [
     selector: '[data-tour="motion-dock"]',
     preferredSide: 'right',
     title: '動きを選ぶ',
-    desc: 'クリックで16種の動きに即切り替わります。',
+    desc: `静止画と${MOTION_PRESETS.length}種類のアニメーションから選べます。`,
   },
   {
     selector: '[data-tour="canvas-tools"]',

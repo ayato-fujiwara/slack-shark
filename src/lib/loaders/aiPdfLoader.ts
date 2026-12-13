@@ -69,17 +69,22 @@ export async function loadAiOrPdf(
     );
   }
 
-  const renderPage = async (pageIndex: number): Promise<HTMLCanvasElement> => {
+  const renderPage: NonNullable<LoadedMedia['renderPage']> = async (pageIndex, region) => {
     const pageNumber = Math.min(Math.max(1, pageIndex + 1), pdf.numPages);
     const page = await pdf.getPage(pageNumber);
     const baseViewport = page.getViewport({ scale: 1 });
     const maxDim = Math.max(baseViewport.width, baseViewport.height, 1);
-    const scale = Math.min(1024 / maxDim, 12);
-    const viewport = page.getViewport({ scale });
+    const editScale = Math.min(1024 / maxDim, 12);
+    const scale = region?.scale ?? 1;
+    const viewport = page.getViewport({
+      scale: editScale * scale,
+      offsetX: -(region?.x ?? 0) * scale,
+      offsetY: -(region?.y ?? 0) * scale,
+    });
 
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(viewport.width));
-    canvas.height = Math.max(1, Math.round(viewport.height));
+    canvas.width = region ? Math.ceil(region.width * scale) : Math.max(1, Math.round(viewport.width));
+    canvas.height = region ? Math.ceil(region.height * scale) : Math.max(1, Math.round(viewport.height));
 
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {

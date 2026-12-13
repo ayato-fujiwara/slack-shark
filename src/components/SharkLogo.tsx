@@ -1,22 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ANIMATION_PRESETS,
+  MOTION_PRESETS,
   createDefaultSettings,
   getAnimationMeta,
 } from '../lib/animations/registry';
 import { drawMotionTileFrame } from '../lib/animations/thumbnailPreview';
 import { SAMPLE_SHARK_THUMB_URL } from '../lib/loaders/sampleLoader';
 
-// The PNG supports 15 motion presets. Both spin directions give 16 moving choices.
+// Offer both spin directions, plus every motion available for a still image.
 const LOGO_MOTIONS = [
-  ...ANIMATION_PRESETS
-    .filter(preset => preset.isAnimated && preset.id !== 'original')
-    .map(preset => ({ preset, direction: 'cw' as const })),
+  ...MOTION_PRESETS.map(preset => ({ preset, direction: 'cw' as const })),
   { preset: getAnimationMeta('spin'), direction: 'ccw' as const },
 ];
 
 const LOGO_SIZE = 28;
 const STAGE_SIZE = LOGO_SIZE + 8;
+const STAGE_WIDTH = `${(STAGE_SIZE / LOGO_SIZE) * 100}%`;
 const LOGO_SETTINGS = {
   ...createDefaultSettings(),
   fitMode: 'bbox' as const,
@@ -62,13 +61,13 @@ export function SharkLogo() {
   }
 
   return (
-    <span className="relative shrink-0 select-none">
+    <span className="shark-logo relative size-7 shrink-0 select-none">
       <img
         src={SAMPLE_SHARK_THUMB_URL}
         alt="Slack Shark"
         width={LOGO_SIZE}
         height={LOGO_SIZE}
-        className={playing ? 'opacity-0' : undefined}
+        className={`size-full ${playing ? 'opacity-0' : ''}`}
         draggable={false}
         onLoad={event => {
           if (playOnLoad.current) play(event.currentTarget);
@@ -84,10 +83,10 @@ export function SharkLogo() {
         ref={canvasRef}
         aria-hidden="true"
         hidden={!playing}
-        width={STAGE_SIZE * 3}
-        height={STAGE_SIZE * 3}
+        width={STAGE_SIZE * 4}
+        height={STAGE_SIZE * 4}
         className="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2"
-        style={{ width: STAGE_SIZE, height: STAGE_SIZE, maxWidth: 'none' }}
+        style={{ width: STAGE_WIDTH, height: STAGE_WIDTH, maxWidth: 'none' }}
       />
     </span>
   );

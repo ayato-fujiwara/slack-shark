@@ -130,11 +130,12 @@ export function MotionPresetDock({
       </div>
 
       {/* Category Filter Strip */}
-      <div className="flex flex-wrap gap-0.5 border-b border-[#26292E] px-1.5 py-1.5">
+      <div className="flex flex-wrap gap-0.5 border-b border-[#26292E] px-1.5 py-1 text-[11px] lg:py-1.5 lg:text-[9.5px]">
         <button
           type="button"
+          aria-pressed={categoryFilter === 'all'}
           onClick={() => setCategoryFilter('all')}
-          className={`whitespace-nowrap rounded-[2px] px-1 py-0.5 text-[9.5px] font-medium tracking-[-0.02em] transition ${
+          className={`min-h-7 whitespace-nowrap rounded-[2px] px-1.5 py-0.5 font-medium tracking-[-0.02em] transition lg:min-h-0 lg:px-1 ${
             categoryFilter === 'all'
               ? 'bg-[#2563EB] text-white'
               : 'text-[#9CA3AF] hover:bg-[#1E2128] hover:text-[#E5E7EB]'
@@ -146,8 +147,9 @@ export function MotionPresetDock({
           <button
             key={cat.id}
             type="button"
+            aria-pressed={categoryFilter === cat.id}
             onClick={() => setCategoryFilter(cat.id)}
-            className={`whitespace-nowrap rounded-[2px] px-1 py-0.5 text-[9.5px] font-medium tracking-[-0.02em] transition ${
+            className={`min-h-7 whitespace-nowrap rounded-[2px] px-1.5 py-0.5 font-medium tracking-[-0.02em] transition lg:min-h-0 lg:px-1 ${
               categoryFilter === cat.id
                 ? 'bg-[#2563EB] text-white'
                 : 'text-[#9CA3AF] hover:bg-[#1E2128] hover:text-[#E5E7EB]'
@@ -158,14 +160,19 @@ export function MotionPresetDock({
         ))}
       </div>
 
-      {/* Live Visual Motion Tiles */}
-      <div className="grid max-h-[230px] grid-cols-4 gap-1.5 overflow-y-auto p-2 sm:grid-cols-6 lg:max-h-none lg:flex-1 lg:grid-cols-3 lg:content-start">
+      {/* Let the page scroll on mobile. Only the desktop sidebar needs its own scrollbar. */}
+      <div
+        className={`grid auto-rows-max grid-cols-4 gap-1.5 p-2 sm:grid-cols-6 lg:flex-1 lg:grid-cols-3 lg:content-start lg:overflow-y-auto ${
+          visiblePresets.length > 16 ? 'min-[22.5rem]:grid-cols-5' : ''
+        }`}
+      >
         {visiblePresets.map((preset) => {
           const active = settings.animation === preset.id;
           return (
             <button
               key={preset.id}
               type="button"
+              aria-pressed={active}
               onClick={() => onSelectAnimation(preset.id)}
               title={preset.id === 'original' && !active
                 ? '元の色と透明度で再生。選択すると編集結果を表示'
@@ -177,7 +184,7 @@ export function MotionPresetDock({
               }`}
             >
               <div
-                className={`flex aspect-square w-full items-center justify-center p-1 ${tileStageClass}`}
+                className={`flex h-12 w-full shrink-0 items-center justify-center p-0.5 sm:h-14 lg:aspect-square lg:h-auto lg:p-1 ${tileStageClass}`}
               >
                 <canvas
                   ref={(el) => {
@@ -190,7 +197,7 @@ export function MotionPresetDock({
                 />
               </div>
               <div
-                className={`flex h-5 items-center justify-between border-t px-1.5 text-[10px] font-medium ${
+                className={`flex h-5 shrink-0 items-center justify-center border-t px-0.5 text-[11px] font-medium lg:justify-start lg:px-1.5 lg:text-[10px] ${
                   active
                     ? 'border-[#3B82F6]/50 bg-[#1B2B47] text-white'
                     : 'border-[#22252B] bg-[#141619] text-[#D1D5DB] group-hover:text-white'

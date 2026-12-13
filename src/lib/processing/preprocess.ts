@@ -6,7 +6,7 @@ import type {
 } from '../../types/emoji';
 import { compositePsdLayers } from '../loaders';
 import { hexToRgb, removeBackgroundRgba } from './backgroundRemove';
-import { applySourceCropCanvas } from './crop';
+import { applySourceCropCanvas, clampCropRect } from './crop';
 import { computeFinalAlphaMask } from './cutoutMask';
 import {
   computeAlphaBBox,
@@ -21,10 +21,13 @@ import {
   applyStickerOutlineCanvas,
 } from './imageEffects';
 
+export type VectorRasterSize = 1024 | 2048;
+
 export interface PreparedSource {
   canvas: HTMLCanvasElement;
   bbox: AlphaBBox;
   mec: EnclosingCircle;
+  renderVector?: (size: VectorRasterSize) => Promise<HTMLCanvasElement>;
   frames?: PreparedSource[];
   frameDelaysMs?: number[];
 }
@@ -362,10 +365,11 @@ function computeCanonicalCutoutAnchor(
 }
 
 function prepareSingleCanvas(
-  baseCanvas: HTMLCanvasElement,
+  media: LoadedMedia,
   settings: PreprocessSettings,
   cutoutMask: CutoutMaskData | null,
 ): PreparedSource {
+  const baseCanvas = getRawBaseCanvas(media, settings);
   let working = baseCanvas;
   let anchorFraming: {
     anchorBBox: AlphaBBox;
@@ -413,13 +417,13 @@ function prepareSingleCanvas(
   let trimOffsetY = 0;
 
   if (settings.autoTrim && !bbox.isEmpty) {
-    trimOffsetX = bbox.minX;
-    trimOffsetY = bbox.minY;
     const trimmed = document.createElement('canvas');
     trimmed.width = Math.max(1, bbox.width);
     trimmed.height = Math.max(1, bbox.height);
     const tCtx = trimmed.getContext('2d', { willReadFrequently: true });
     if (tCtx) {
+      trimOffsetX = bbox.minX;
+      trimOffsetY = bbox.minY;
       tCtx.drawImage(
         working,
         bbox.minX,
@@ -479,7 +483,7 @@ function prepareSingleCanvas(
   }
 
   if (!settings.autoTrim && !bbox.isEmpty) {
-    const fullBBox: AlphaBBox = {
+    bbox = {
       minX: 0,
       minY: 0,
       maxX: working.width - 1,
@@ -490,17 +494,6 @@ function prepareSingleCanvas(
       cy: working.height * 0.5,
       isEmpty: false,
     };
-    const boundary = extractBoundaryPoints(imgData.data, working.width, working.height, 8);
-    const mec = computeMinEnclosingCircle(
-      boundary,
-      { x: fullBBox.cx, y: fullBBox.cy },
-      Math.max(fullBBox.width, fullBBox.height),
-    );
-    return {
-      canvas: working,
-      bbox: fullBBox,
-      mec,
-    };
   }
 
   const boundary = extractBoundaryPoints(imgData.data, working.width, working.height, 8);
@@ -510,11 +503,34 @@ function prepareSingleCanvas(
     Math.max(bbox.width, bbox.height),
   );
 
-  return {
-    canvas: working,
-    bbox,
-    mec,
-  };
+  const prepared: PreparedSource = { canvas: working, bbox, mec };
+  const { renderPage, currentPage = 0 } = media;
+  // Masks, background removal and outlines are defined on the editing grid.
+  // Never replace their pixels with an unedited rendering of the original.
+  const hasPixelEdits = (settings.cutoutEnabled && cutoutMask !== null) ||
+    settings.bgRemoveMode !== 'none' || outlinePad > 0;
+  if (renderPage && !bbox.isEmpty && !hasPixelEdits) {
+    const crop = settings.cropRect && clampCropRect(settings.cropRect, media.width, media.height, 1);
+    const { width, height } = working;
+    const x = (crop?.x ?? 0) + trimOffsetX;
+    const y = (crop?.y ?? 0) + trimOffsetY;
+    // Share the in-flight render between Live, PNG and all GIF jobs for this crop.
+    const cache = new Map<VectorRasterSize, Promise<HTMLCanvasElement>>();
+    prepared.renderVector = size => {
+      const cached = cache.get(size);
+      if (cached) return cached;
+      const scale = size / Math.max(width, height);
+      const task = renderPage(currentPage, { x, y, width, height, scale })
+        .then(canvas => applyColorAdjustmentsCanvas(canvas, settings))
+        .catch(error => {
+          cache.delete(size);
+          throw error;
+        });
+      cache.set(size, task);
+      return task;
+    };
+  }
+  return prepared;
 }
 
 export function prepareMediaSource(
@@ -684,9 +700,5 @@ export function prepareMediaSource(
     };
   }
 
-  return prepareSingleCanvas(
-    getRawBaseCanvas(media, settings),
-    settings,
-    cutoutMask,
-  );
+  return prepareSingleCanvas(media, settings, cutoutMask);
 }

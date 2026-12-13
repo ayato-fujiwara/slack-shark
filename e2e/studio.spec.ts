@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test as base, expect, type Download, type Locator, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { GifReader } from 'omggif';
+import { countBorderClipPixels, hasVisiblePixels } from '../src/lib/processing/geometry';
 
 // Keep even unexpected downloads (e.g. after cancelling) for failure diagnosis.
 const test = base.extend<{ downloads: Download[] }>({
@@ -48,6 +50,74 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(async ({ page }) => {
   expect(await page.pageErrors()).toEqual([]);
+});
+
+test.describe('高密度画面のプレビュー', () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test('一時停止中もLiveは表示倍率に合わせて描き、出力GIFは保存時の解像度を保つ', async ({ page }) => {
+    await page.getByText('イラスト (.ai)', { exact: true }).click();
+    await button(page, '一時停止').click();
+    const stage = page.getByRole('group', { name: /^メインプレビュー/ }).locator('canvas');
+    await expect(stage).toHaveAttribute('width', '512');
+    await button(page, '300%').click();
+    await expect(stage).toHaveAttribute('width', '768');
+    await expect(button(page, 'GIF保存')).toBeEnabled();
+    await button(page, '出力GIF').click();
+    await expect(stage).toHaveAttribute('width', '128');
+    await button(page, 'Live').click();
+    await button(page, 'Split').click();
+    for (const name of [/^ダーク背景のプレビュー/, /^ライト背景のプレビュー/]) {
+      await expect(page.getByRole('group', { name }).locator('canvas')).toHaveAttribute('width', '576');
+    }
+  });
+});
+
+test('手動トリミングと透明余白の除去を重ねても、SVG原本の細線がGIFとPNGに残る', async ({ page }) => {
+  // All 32 bands collapse into eight gray pixels in the initial editing canvas.
+  const bars = Array.from({ length: 16 }, (_, i) =>
+    `<rect x="${373 + i / 2}" y="321" width=".25" height="8"/>`).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8" viewBox="0 0 1024 512">
+    <rect x="32" y="32" width="32" height="32"/>
+    <rect x="373" y="321" width="8" height="8" fill="white"/>${bars}</svg>`;
+  await page.getByLabel('画像ファイルアップロード').setInputFiles({
+    name: 'bars.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg),
+  });
+  await page.locator('[data-editor-trigger="crop"]').click();
+  await button(page, '中央 1:1').click();
+  await button(page, 'この範囲で決定').click();
+
+  const readBands = (row: Uint8Array | number[]) => {
+    let bands = '';
+    for (let x = 0; x < row.length; x += 4) {
+      if (row[x + 3] < 128) continue;
+      const color = row[x] < 50 ? 'B' : row[x] > 200 ? 'W' : '';
+      if (color && color !== bands.at(-1)) bands += color;
+    }
+    return bands;
+  };
+  const expected = 'BW'.repeat(16);
+  const { gif } = checkGif(await download(button(page, 'GIF保存')), 1000);
+  const pixels = new Uint8Array(128 * 128 * 4);
+  gif.decodeAndBlitFrameRGBA(0, pixels);
+  expect(readBands(pixels.subarray(64 * 128 * 4, 65 * 128 * 4))).toBe(expected);
+
+  await button(page, '静止画').click();
+  await button(page, '出力GIF').click();
+  const png = page.getByAltText('Slack Emoji Preview');
+  const pngRow = await png.evaluate(async (img: HTMLImageElement) => {
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    return Array.from(ctx.getImageData(0, 64, 128, 1).data);
+  });
+  expect(readBands(pngRow)).toBe(expected);
+  await button(page, 'Live').click();
+  const live = page.getByRole('group', { name: /^メインプレビュー/ }).locator('canvas');
+  await expect(live).toHaveAttribute('width', '256');
+  await expect.poll(async () => readBands(await live.evaluate((canvas: HTMLCanvasElement) =>
+    Array.from(canvas.getContext('2d')!.getImageData(0, 128, 256, 1).data)))).toBe(expected);
 });
 
 test('キャンセルにフォーカスしてEnterを押すと、範囲と保存画像が元に戻る', async ({ page }) => {
@@ -97,6 +167,33 @@ test('元GIFの3つの位置と可変遅延を実ファイルに保持する', a
     gif.decodeAndBlitFrameRGBA(i, pixels);
     const opaque = [21, 64, 107].map(x => pixels[(64 * 128 + x) * 4 + 3] > 0);
     expect(opaque).toEqual([0, 1, 2].map(index => index === i));
+  }
+});
+
+test('追加した9種類を選んで保存すると、絵文字名と周期が一致し、端に余白が残る', async ({ page, downloads }) => {
+  const motions = [
+    ['ぺこり', 'bow', 1600], ['チェック', 'check', 1500], ['ぽつぽつ', 'thinking', 1800],
+    ['ダッシュ', 'dash', 1200], ['あせあせ', 'sweat', 1400], ['ぺしゃんこ', 'flatten', 1600],
+    ['ハート', 'hearts', 1600], ['紙吹雪', 'confetti', 1800], ['ひと潜り', 'dive', 2000],
+    ['ハート', 'hearts', 1600, 180], // The larger heart comes closest to the left edge.
+  ] as const;
+  await page.getByText('イラスト (.ai)', { exact: true }).click();
+  const dock = page.locator('[data-tour="motion-dock"]');
+  for (const [label, id, ms, intensity] of motions) {
+    await dock.getByRole('button', { name: label, exact: true }).click();
+    if (intensity) await page.getByLabel('動きの強さ 数値入力').fill(String(intensity));
+    const { gif } = checkGif(await download(button(page, 'GIF保存')), ms);
+    const suffix = intensity ? `_int${intensity}` : '';
+    expect(downloads.at(-1)?.suggestedFilename()).toBe(`shark_${id}_${ms}ms${suffix}.gif`);
+    const frames = new Set<string>();
+    for (let i = 0; i < gif.numFrames(); i++) {
+      const pixels = Buffer.alloc(128 * 128 * 4);
+      gif.decodeAndBlitFrameRGBA(i, pixels);
+      expect(hasVisiblePixels(pixels), `${id} #${i}`).toBe(true);
+      expect(countBorderClipPixels(pixels, 128, 128), `${id} #${i}`).toBe(0);
+      frames.add(createHash('sha256').update(pixels).digest('hex'));
+    }
+    expect(frames.size, id).toBeGreaterThan(3);
   }
 });
 
