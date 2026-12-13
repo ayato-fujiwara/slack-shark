@@ -8,7 +8,7 @@ import {
 import { encodeGifBatch, encodeGifPreview, yieldToUiFrame } from '../lib/export/gifBatch';
 import { outputProblem } from '../lib/export/outputCheck';
 import { exportStaticPng } from '../lib/export/pngExporter';
-import { createZipBlob, triggerDownload } from '../lib/export/zipExporter';
+import { createImageDownloader, createZipBlob, triggerDownload } from '../lib/export/zipExporter';
 import {
   loadMediaFile,
   loadSamplePreset,
@@ -115,6 +115,8 @@ export function useEmojiStudio() {
   const [encodeError, setEncodeError] = useState<string | null>(null);
   const [encodeRetryCount, setEncodeRetryCount] = useState(0);
   const [isExportingZip, setIsExportingZip] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
+  const [downloadImage] = useState(createImageDownloader);
   const [zipProgress, setZipProgress] = useState<{
     current: number;
     total: number;
@@ -137,7 +139,7 @@ export function useEmojiStudio() {
   const prevPngUrlRef = useRef<string | null>(null);
   const activeDisposeRef = useRef<LoadedMedia['dispose']>(undefined);
   const loadRequestIdRef = useRef(0);
-  const aiRequestIdRef = useRef(0);
+  const aiRequestRef = useRef<AbortController | null>(null);
   const zipLockRef = useRef<AbortController | null>(null);
 
   // Resolve pending loads against the most recent committed edits, including
@@ -148,6 +150,10 @@ export function useEmojiStudio() {
   );
   const currentEditRef = useRef(edit);
   const savedEditRef = useRef(edit);
+  const cropDraftDirtyRef = useRef(false);
+  const setCropDraftDirty = useCallback((dirty: boolean) => {
+    cropDraftDirtyRef.current = dirty;
+  }, []);
   useLayoutEffect(() => {
     if (currentEditRef.current.media?.canvas !== media?.canvas) {
       savedEditRef.current = edit;
@@ -156,13 +162,14 @@ export function useEmojiStudio() {
   }, [edit, media]);
 
   const canReplaceEdits = useCallback(() => {
-    return currentEditRef.current === savedEditRef.current ||
+    return (!cropDraftDirtyRef.current && currentEditRef.current === savedEditRef.current) ||
       window.confirm('未保存の編集内容が失われます。変更を破棄して切り替えますか？');
   }, []);
 
   // ZIP generation yields between items. Cancel the old pack if the user
   // switches files, starts editing or changes a setting during one of the yields.
   useLayoutEffect(() => {
+    setZipError(null);
     return () => zipLockRef.current?.abort();
   }, [edit, cropEditMode, maskEditMode, loadingFile, aiCutoutStatus.running]);
 
@@ -191,7 +198,7 @@ export function useEmojiStudio() {
   }, []);
 
   const resetMaskState = useCallback(() => {
-    aiRequestIdRef.current++;
+    aiRequestRef.current?.abort();
     masterMaskRef.current = null;
     setCutoutMask(null);
     setMaskRevision((r) => r + 1);
@@ -521,7 +528,7 @@ export function useEmojiStudio() {
         ? { running: false, label: '', pct: 0, error: null }
         : status,
     );
-    return () => { aiRequestIdRef.current++; };
+    return () => { aiRequestRef.current?.abort(); };
   }, [
     rawBaseCanvas,
     maskEditMode,
@@ -659,6 +666,15 @@ export function useEmojiStudio() {
     setIsInitialCrop(false);
   }, []);
 
+  const requestLeaveCrop = () => {
+    if (!cropEditMode) return true;
+    if (cropDraftDirtyRef.current && !window.confirm('調整中のトリミング範囲を破棄して切り替えますか？')) {
+      return false;
+    }
+    skipOrCancelCrop();
+    return true;
+  };
+
   const clearCrop = useCallback(() => {
     if (!settings.cropRect) return;
     if (cutoutMask && uncroppedBaseCanvas) {
@@ -688,7 +704,9 @@ export function useEmojiStudio() {
     if (!rawBaseCanvas || aiCutoutStatus.running) return;
     const targetCanvas = rawBaseCanvas;
     const targetCropRect = settings.cropRect;
-    const aiReqId = ++aiRequestIdRef.current;
+    aiRequestRef.current?.abort();
+    const controller = new AbortController();
+    aiRequestRef.current = controller;
     setAiCutoutStatus({
       running: true,
       label: 'AIモデルを準備中…',
@@ -700,12 +718,13 @@ export function useEmojiStudio() {
     try {
       const aiAlpha = await runAiSubjectCutout(targetCanvas, {
         model: settings.cutoutModel,
+        signal: controller.signal,
         onProgress: ({ label, pct }) => {
-          if (aiReqId !== aiRequestIdRef.current) return;
+          if (controller.signal.aborted) return;
           setAiCutoutStatus({ running: true, label, pct, error: null });
         },
       });
-      if (aiReqId !== aiRequestIdRef.current) return;
+      if (controller.signal.aborted) return;
 
       let nextMask: CutoutMaskData;
       if (
@@ -750,7 +769,7 @@ export function useEmojiStudio() {
       }));
       setAiCutoutStatus({ running: false, label: '', pct: 100, error: null });
     } catch (err) {
-      if (aiReqId !== aiRequestIdRef.current) return;
+      if (controller.signal.aborted) return;
       setAiCutoutStatus({
         running: false,
         label: '',
@@ -1121,10 +1140,11 @@ export function useEmojiStudio() {
     );
     const kind = isStatic ? 'png' : 'gif';
     const fileName = `${activeShortcode}.${kind}`;
-    triggerDownload(output.url, fileName);
+    if (!downloadImage(output.url, fileName)) return;
     savedEditRef.current = edit;
     notifyExportComplete({ kind, fileName, shortcode: activeShortcode });
   }, [
+    downloadImage,
     edit,
     exportBlocked,
     settings.animation,
@@ -1143,13 +1163,14 @@ export function useEmojiStudio() {
       return;
     }
     const fileName = `${staticShortcode}.png`;
-    triggerDownload(pngResult.url, fileName);
+    if (!downloadImage(pngResult.url, fileName)) return;
     notifyExportComplete({
       kind: 'png',
       fileName,
       shortcode: staticShortcode,
     });
   }, [
+    downloadImage,
     exportBlocked,
     pngResult,
     staticShortcode,
@@ -1161,7 +1182,7 @@ export function useEmojiStudio() {
     const controller = new AbortController();
     zipLockRef.current = controller;
     setIsExportingZip(true);
-    setEncodeError(null);
+    setZipError(null);
     const totalItems = 7;
     setZipProgress({ current: 0, total: totalItems });
 
@@ -1179,7 +1200,7 @@ export function useEmojiStudio() {
       if (controller.signal.aborted) return;
       const pngProblem = outputProblem(png);
       if (pngProblem) {
-        setEncodeError(`ZIP作成を中止しました（${png.fileName}）。${pngProblem}`);
+        setZipError(`ZIP作成を中止しました（${png.fileName}）。${pngProblem}`);
         return;
       }
       const still = { fileName: png.fileName, bytes: png.bytes };
@@ -1208,11 +1229,10 @@ export function useEmojiStudio() {
       notifyExportComplete({
         kind: 'zip',
         fileName: zipFileName,
-        shortcode: normalizeSlackShortcode(settings.emojiName || autoEmojiName),
       });
     } catch (err) {
       if (controller.signal.aborted) return;
-      setEncodeError(
+      setZipError(
         err instanceof Error
           ? err.message
           : 'ZIPパックの書き出しに失敗しました。',
@@ -1227,7 +1247,6 @@ export function useEmojiStudio() {
     exportBlocked,
     media,
     settings,
-    autoEmojiName,
     notifyExportComplete,
   ]);
 
@@ -1256,6 +1275,8 @@ export function useEmojiStudio() {
     openCropEditor,
     applyCrop,
     skipOrCancelCrop,
+    setCropDraftDirty,
+    requestLeaveCrop,
     clearCrop,
     maskEditMode,
     setMaskEditMode,
@@ -1283,6 +1304,8 @@ export function useEmojiStudio() {
     isEncoding,
     encodeError,
     retryEncoding,
+    zipError,
+    dismissZipError: () => setZipError(null),
     isExportingZip,
     zipProgress,
     handleLoadFile,

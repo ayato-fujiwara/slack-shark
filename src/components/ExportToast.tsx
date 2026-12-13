@@ -78,6 +78,7 @@ export function ExportToast({ exportInfo, onClose }: ExportToastProps) {
   }, [onClose]);
 
   const handleCopy = async () => {
+    if (exportInfo.kind === 'zip') return;
     const ok = await copyTextWithFallback(exportInfo.shortcode);
     if (ok) {
       setCopied(true);
@@ -112,28 +113,23 @@ export function ExportToast({ exportInfo, onClose }: ExportToastProps) {
           ? 'ZIPを解凍し、Slackの「絵文字を追加」へ登録'
           : 'Slackの「絵文字を追加」に画像と名前を登録'}
       </p>
-      <code className="hidden max-w-[25vw] truncate font-mono text-[11px] text-[#E5E7EB] sm:block">
-        :{exportInfo.shortcode}:
-      </code>
-      <button
-        type="button"
-        onClick={handleCopy}
-        className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-[2px] px-2.5 text-[10.5px] font-semibold text-white transition ${
-          copied ? 'bg-[#059669]' : 'bg-[#2563EB] hover:bg-[#3B82F6]'
-        }`}
-      >
-        {copied ? (
-          <>
-            <Check className="h-3 w-3" />
-            コピー済
-          </>
-        ) : (
-          <>
-            <Copy className="h-3 w-3" />
-            名前コピー
-          </>
-        )}
-      </button>
+      {exportInfo.kind !== 'zip' && (
+        <>
+          <code className="hidden max-w-[25vw] truncate font-mono text-[11px] text-[#E5E7EB] sm:block">
+            :{exportInfo.shortcode}:
+          </code>
+          <button
+            type="button"
+            onClick={handleCopy}
+            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-[2px] px-2.5 text-[10.5px] font-semibold text-white transition ${
+              copied ? 'bg-[#059669]' : 'bg-[#2563EB] hover:bg-[#3B82F6]'
+            }`}
+          >
+            {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+            {copied ? 'コピー済' : '名前コピー'}
+          </button>
+        </>
+      )}
       <button
         type="button"
         onClick={onClose}

@@ -197,7 +197,6 @@ export function SpeedMatrixView({
       onExportComplete?.({
         kind: 'zip',
         fileName: zipFileName,
-        shortcode: normalizeSlackShortcode(buildPresetName(chosen[0].durationSec)),
       });
     } catch (err) {
       if (controller.signal.aborted) return;

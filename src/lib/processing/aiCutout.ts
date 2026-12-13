@@ -1,90 +1,86 @@
 import type { CutoutModel } from '../../types/emoji';
+import type { AiCutoutProgress, AiReply, AiRequest } from './aiInference';
 
-export interface AiCutoutProgress {
-  label: string;
-  pct: number;
+interface Options {
+  model: CutoutModel;
+  signal: AbortSignal;
+  onProgress: (progress: AiCutoutProgress) => void;
 }
 
-function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) resolve(blob);
-      else reject(new Error('画像の変換に失敗しました。'));
-    }, 'image/png');
-  });
-}
+// Keep at most one idle model between successive edits. A failed or cancelled
+// worker must be discarded along with its model and pending requests.
+let idle: { worker: Worker; model: CutoutModel; timeout: number } | undefined;
 
-function loadBlobImage(blob: Blob): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(blob);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(img);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('AI切り抜き結果のデコードに失敗しました。'));
-    };
-    img.src = url;
-  });
-}
-
-/**
- * Runs client-side AI foreground segmentation using `@imgly/background-removal`
- * and extracts the raw soft alpha mask (0..255) matching `sourceCanvas` dimensions.
- */
-export async function runAiSubjectCutout(
-  sourceCanvas: HTMLCanvasElement,
-  options: {
-    model: CutoutModel;
-    onProgress?: (progress: AiCutoutProgress) => void;
-  },
-): Promise<Uint8Array> {
-  options.onProgress?.({ label: 'AIモジュールを準備中…', pct: 5 });
-
-  const inputBlob = await canvasToPngBlob(sourceCanvas);
-  const { removeBackground } = await import('@imgly/background-removal');
-
-  const resultBlob = await removeBackground(inputBlob, {
-    model: options.model,
-    output: {
-      format: 'image/png',
-    },
-    progress: (key: string, current: number, total: number) => {
-      const ratio = total > 0 ? Math.min(1, Math.max(0, current / total)) : 0;
-      const pct = Math.round(ratio * 100);
-      const label = key.startsWith('fetch:')
-        ? `AIモデルを取得中… (${pct}%)`
-        : key.startsWith('compute:')
-          ? '被写体を解析・切り抜き中…'
-          : `処理中… (${pct}%)`;
-      options.onProgress?.({ label, pct });
-    },
-  });
-
-  options.onProgress?.({ label: 'マスクを生成中…', pct: 95 });
-  const img = await loadBlobImage(resultBlob);
-
-  const w = sourceCanvas.width;
-  const h = sourceCanvas.height;
-  const temp = document.createElement('canvas');
-  temp.width = w;
-  temp.height = h;
-  const ctx = temp.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
-    throw new Error('Canvas 2D コンテキストの初期化に失敗しました。');
+function takeWorker(model: CutoutModel) {
+  if (idle) {
+    const cached = idle;
+    idle = undefined;
+    clearTimeout(cached.timeout);
+    if (cached.model === model) return cached.worker;
+    cached.worker.terminate();
   }
-
-  ctx.clearRect(0, 0, w, h);
-  ctx.drawImage(img, 0, 0, w, h);
-  const data = ctx.getImageData(0, 0, w, h).data;
-
-  const alpha = new Uint8Array(w * h);
-  for (let i = 0; i < alpha.length; i++) {
-    alpha[i] = data[i * 4 + 3];
+  try {
+    return new Worker(new URL('./aiCutout.worker.ts', import.meta.url), { type: 'module' });
+  } catch {
+    return null;
   }
+}
 
-  options.onProgress?.({ label: '完了', pct: 100 });
-  return alpha;
+async function inferInWorker(request: AiRequest, { signal, onProgress }: Options) {
+  const worker = takeWorker(request.model);
+  if (!worker) return null;
+  let reusable = false;
+  let onAbort: (() => void) | undefined;
+  try {
+    const result = await new Promise<Uint8Array | null>((resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      // Unsupported module workers can fail asynchronously during startup.
+      worker.onerror = worker.onmessageerror = () => resolve(null);
+      worker.onmessage = ({ data }: MessageEvent<AiReply>) => {
+        if ('error' in data) {
+          reject(data.isTypeError ? new TypeError(data.error) : new Error(data.error));
+        } else if ('alpha' in data) {
+          resolve(data.alpha);
+        } else {
+          onProgress(data);
+        }
+      };
+      worker.postMessage(request);
+    });
+    reusable = result !== null;
+    return result;
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort);
+    worker.onmessage = worker.onerror = worker.onmessageerror = null;
+    if (reusable && !idle) {
+      const timeout = window.setTimeout(() => {
+        worker.terminate();
+        idle = undefined;
+      }, 60_000);
+      idle = { worker, model: request.model, timeout };
+    } else {
+      worker.terminate();
+    }
+  }
+}
+
+export async function runAiSubjectCutout(canvas: HTMLCanvasElement, options: Options) {
+  const { signal, model, onProgress } = options;
+  signal.throwIfAborted();
+  onProgress({ label: 'AIモジュールを準備中…', pct: 5 });
+  const { width, height } = canvas;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Canvas 2D コンテキストの初期化に失敗しました。');
+  // Raw RGBA avoids PNG conversions and works in workers without OffscreenCanvas.
+  const image = new Blob([ctx.getImageData(0, 0, width, height).data], {
+    type: `image/x-rgba8;width=${width};height=${height}`,
+  });
+  const request = { image, model };
+  const alpha = await inferInWorker(request, options);
+  signal.throwIfAborted();
+  if (alpha) return alpha;
+  const { inferAlpha } = await import('./aiInference');
+  signal.throwIfAborted();
+  return inferAlpha(request, onProgress);
 }

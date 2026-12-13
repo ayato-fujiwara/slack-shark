@@ -40,3 +40,17 @@ export function triggerDownload(blobOrUrl: Blob | string, fileName: string): voi
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }
+
+/** Coalesce a double tap on the same rendered image, without blocking a new edit. */
+export function createImageDownloader(download = triggerDownload) {
+  let last: { url: string; fileName: string; time: number } | undefined;
+  return (url: string, fileName: string) => {
+    const time = performance.now();
+    if (last?.url === url && last.fileName === fileName && time - last.time < 500) {
+      return false;
+    }
+    download(url, fileName);
+    last = { url, fileName, time };
+    return true;
+  };
+}

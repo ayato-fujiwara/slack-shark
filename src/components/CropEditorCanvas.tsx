@@ -1,6 +1,7 @@
 import { Check, Crop, Maximize2, Scan, Square } from 'lucide-react';
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,6 +26,7 @@ interface CropEditorCanvasProps {
   uncroppedCanvas: HTMLCanvasElement;
   initialCropRect: CropRect | null;
   isInitialCrop: boolean;
+  onDraftDirtyChange: (dirty: boolean) => void;
   onApplyCrop: (rect: CropRect | null) => void;
   onSkipOrCancel: () => void;
   onSelectPdfPage?: (pageIndex: number) => void;
@@ -74,6 +76,7 @@ export function CropEditorCanvas({
   uncroppedCanvas,
   initialCropRect,
   isInitialCrop,
+  onDraftDirtyChange,
   onApplyCrop,
   onSkipOrCancel,
   onSelectPdfPage,
@@ -95,6 +98,9 @@ export function CropEditorCanvas({
   const [manualRect, setManualRect] = useState<CropRect | null>(null);
   const autoRect = faceRect ?? startingRect;
   const draftRect = manualRect ?? autoRect;
+  const draftDirty =
+    draftRect.x !== autoRect.x || draftRect.y !== autoRect.y ||
+    draftRect.width !== autoRect.width || draftRect.height !== autoRect.height;
   const [containerSize, setContainerSize] = useState({ width: 760, height: 500 });
   const [isDragging, setIsDragging] = useState(false);
   const [detecting, setDetecting] = useState(false);
@@ -104,6 +110,13 @@ export function CropEditorCanvas({
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const cropFrameRef = useRef<HTMLDivElement | null>(null);
+
+  // An automatic suggestion alone is safe to replace. Keep manual changes
+  // visible to loads that finish while this editor is open.
+  useLayoutEffect(() => {
+    onDraftDirtyChange(draftDirty);
+    return () => onDraftDirtyChange(false);
+  }, [draftDirty, onDraftDirtyChange]);
 
   useEffect(() => {
     cropFrameRef.current?.focus({ preventScroll: true });
@@ -365,11 +378,8 @@ export function CropEditorCanvas({
   const rightStartPct = leftPct + widthPct;
   const bottomStartPct = topPct + heightPct;
   const fullSelected = isFullImageCrop(draftRect, imgW, imgH);
-  const canRestoreAutoCrop = manualRect !== null && (
-    detecting || aspectMode !== 'free' ||
-    draftRect.x !== autoRect.x || draftRect.y !== autoRect.y ||
-    draftRect.width !== autoRect.width || draftRect.height !== autoRect.height
-  );
+  const canRestoreAutoCrop =
+    manualRect !== null && (detecting || aspectMode !== 'free' || draftDirty);
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#0D0E10]">

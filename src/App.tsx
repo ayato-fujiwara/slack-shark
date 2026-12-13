@@ -72,6 +72,8 @@ export function App() {
     openCropEditor,
     applyCrop,
     skipOrCancelCrop,
+    setCropDraftDirty,
+    requestLeaveCrop,
     clearCrop,
     maskEditMode,
     setMaskEditMode,
@@ -98,6 +100,8 @@ export function App() {
     isEncoding,
     encodeError,
     retryEncoding,
+    zipError,
+    dismissZipError,
     isExportingZip,
     zipProgress,
     handleLoadFile,
@@ -205,13 +209,11 @@ export function App() {
   };
 
   const handleOpenHelp = () => {
+    if (!requestLeaveCrop()) return;
     if (showResume) recovery.startFresh();
     if (media) {
       setMaskEditMode(false);
       setActiveTab('editor');
-      if (cropEditMode) {
-        skipOrCancelCrop();
-      }
       if (prepared && !cropEditMode) {
         setTourStep(0);
         setTourPhase('spotlight');
@@ -224,13 +226,11 @@ export function App() {
   };
 
   const handleStartSampleTour = () => {
+    if (!requestLeaveCrop()) return;
     markOnboardingSeen();
     if (media) {
       setMaskEditMode(false);
       setActiveTab('editor');
-      if (cropEditMode) {
-        skipOrCancelCrop();
-      }
       if (prepared && !cropEditMode) {
         setTourStep(0);
         setTourPhase('spotlight');
@@ -284,7 +284,7 @@ export function App() {
         encodeError={encodeError}
         zipProgress={zipProgress}
         onChangeTab={(tab) => {
-          if (cropEditMode) skipOrCancelCrop();
+          if (!requestLeaveCrop()) return;
           setMaskEditMode(false);
           setActiveTab(tab);
         }}
@@ -321,22 +321,28 @@ export function App() {
         <ExportToast exportInfo={lastExport} onClose={dismissLastExport} />
       )}
 
-      {encodeError && (
+      {(encodeError || zipError) && (
         <div
           role="alert"
           className="flex shrink-0 items-center justify-between gap-3 border-b border-[#7F1D1D] bg-[#2A1215] px-3 py-2 text-xs text-[#FCA5A5]"
         >
           <div className="flex min-w-0 items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 text-[#F87171]" />
-            <span className="break-words">{encodeError}</span>
+            <span className="min-w-0 break-words">{encodeError || zipError}</span>
           </div>
           <button
             type="button"
-            onClick={retryEncoding}
+            onClick={encodeError ? retryEncoding : downloadStarterZip}
+            disabled={!encodeError && (matrixBusy || isExportingZip || isEncoding)}
             className="inline-flex h-6 shrink-0 items-center rounded-[2px] border border-[#991B1B] bg-[#451A1F] px-2.5 text-[11px] font-semibold text-white transition hover:bg-[#7F1D1D]"
           >
-            再試行
+            {encodeError ? '再試行' : 'ZIPを再試行'}
           </button>
+          {!encodeError && (
+            <button type="button" onClick={dismissZipError} aria-label="ZIPエラーを閉じる" className="h-6 w-6 shrink-0 p-1">
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
       )}
 
@@ -393,6 +399,7 @@ export function App() {
           uncroppedCanvas={uncroppedBaseCanvas}
           initialCropRect={settings.cropRect}
           isInitialCrop={isInitialCrop}
+          onDraftDirtyChange={setCropDraftDirty}
           onApplyCrop={applyCrop}
           onSkipOrCancel={skipOrCancelCrop}
           onSelectPdfPage={selectPdfPage}

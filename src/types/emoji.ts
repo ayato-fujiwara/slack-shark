@@ -184,8 +184,6 @@ export interface PngExportResult {
   hasVisibleContent: boolean;
 }
 
-export interface ExportCompleteInfo {
-  kind: 'gif' | 'png' | 'zip';
-  fileName: string;
-  shortcode: string;
-}
+export type ExportCompleteInfo =
+  | { kind: 'gif' | 'png'; fileName: string; shortcode: string }
+  | { kind: 'zip'; fileName: string };
