@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/ayato-fujiwara/slack-shark/compare/v0.2.0...v0.3.0) (2026-12-13)
+
+
+### Features
+
+* pan and pinch to zoom the preview on touch screens and keep narrow controls in view ([f5ed6ff](https://github.com/ayato-fujiwara/slack-shark/commit/f5ed6ffb0009896ce30ab5d6fb78284eacbe8840))
+
+
+### Bug Fixes
+
+* keep the original GIF thumbnail moving with its actual frame delays ([bc20ce6](https://github.com/ayato-fujiwara/slack-shark/commit/bc20ce686f7a0ad23fe89bbd2bd4cd887d7353ba))
+* protect crop edits, keep AI cutout responsive and retryable, and prevent duplicate or blocked downloads ([55fdc4a](https://github.com/ayato-fujiwara/slack-shark/commit/55fdc4abe002c8fe67438a84886915ed4ff2ac41))
+
 ## [0.2.0](https://github.com/ayato-fujiwara/slack-shark/compare/v0.1.0...v0.2.0) (2026-12-13)
 
 
