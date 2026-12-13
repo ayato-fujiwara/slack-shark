@@ -1,4 +1,5 @@
-import type { AnimationId, EditorSettings } from '../../types/emoji';
+import type { AnimationId, CropRect, EditorSettings, SourceFrame } from '../../types/emoji';
+import { findFrameIndexAtTimeMs } from '../export/gifDecoder';
 import type { AlphaBBox, EnclosingCircle } from '../processing/geometry';
 import type { PreparedSource } from '../processing/preprocess';
 import { getAnimationMeta } from './registry';
@@ -6,9 +7,9 @@ import { computeAnimationFrameState } from './renderer';
 
 export interface ThumbnailSprite {
   canvas: HTMLCanvasElement;
-  bbox: AlphaBBox;
-  mec: EnclosingCircle;
-  frames?: ThumbnailSprite[];
+  bbox: Pick<AlphaBBox, 'width' | 'height' | 'cx' | 'cy'>;
+  mec?: EnclosingCircle;
+  crop?: CropRect;
 }
 
 function downscaleCanvas(
@@ -32,23 +33,19 @@ function downscaleCanvas(
   return { canvas: out, ratio };
 }
 
-function scalePreparedToSprite(
+/** Only the current still is shared by the motion and speed comparison tiles. */
+export function prepareThumbnailSprite(
   src: PreparedSource,
-  maxDim: number,
+  maxDim = 112,
 ): ThumbnailSprite {
   const { canvas, ratio } = downscaleCanvas(src.canvas, maxDim);
   return {
     canvas,
     bbox: {
-      minX: src.bbox.minX * ratio,
-      minY: src.bbox.minY * ratio,
-      maxX: src.bbox.maxX * ratio,
-      maxY: src.bbox.maxY * ratio,
       width: Math.max(1, src.bbox.width * ratio),
       height: Math.max(1, src.bbox.height * ratio),
       cx: src.bbox.cx * ratio,
       cy: src.bbox.cy * ratio,
-      isEmpty: src.bbox.isEmpty,
     },
     mec: {
       cx: src.mec.cx * ratio,
@@ -59,18 +56,23 @@ function scalePreparedToSprite(
 }
 
 /**
- * Downscales PreparedSource once into a compact sprite for fast, zero-allocation
- * simultaneous rendering across all live motion preset tiles.
+ * Keep the source GIF's clock independent of the chosen preset. Only the
+ * original preset has a fully processed sequence. Otherwise sample the
+ * already decoded frames in a common crop without copying the entire GIF.
  */
-export function prepareThumbnailSprite(
-  prepared: PreparedSource,
-  maxDim = 112,
-): ThumbnailSprite {
-  const base = scalePreparedToSprite(prepared, maxDim);
-  if (prepared.frames && prepared.frames.length > 0) {
-    base.frames = prepared.frames.map((f) => scalePreparedToSprite(f, maxDim));
-  }
-  return base;
+export function prepareOriginalTile(
+  frames: readonly SourceFrame[] | undefined,
+  processed: readonly PreparedSource[] | undefined,
+  cropRect: CropRect | null,
+) {
+  if (!frames || frames.length < 2) return null;
+  const delays = frames.map(frame => frame.delayMs);
+  const { width, height } = cropRect ?? frames[0].canvas;
+  const bbox = { width, height, cx: width / 2, cy: height / 2 };
+  const tiles: readonly ThumbnailSprite[] = processed?.length === frames.length
+    ? processed
+    : frames.map(({ canvas }) => ({ canvas, bbox, crop: cropRect ?? undefined }));
+  return (elapsedMs: number) => tiles[findFrameIndexAtTimeMs(delays, elapsedMs)];
 }
 
 function drawStar(
@@ -107,20 +109,12 @@ function drawStar(
 export function drawMotionTileFrame(
   ctx: CanvasRenderingContext2D,
   pixelSize: number,
-  sprite: ThumbnailSprite,
+  active: ThumbnailSprite,
   animationId: AnimationId,
   progress01: number,
   settings: EditorSettings,
 ): void {
   const meta = getAnimationMeta(animationId);
-
-  let active = sprite;
-  if (animationId === 'original' && sprite.frames && sprite.frames.length > 0) {
-    const idx =
-      Math.floor((((progress01 % 1) + 1) % 1) * sprite.frames.length) %
-      sprite.frames.length;
-    active = sprite.frames[idx];
-  }
 
   ctx.clearRect(0, 0, pixelSize, pixelSize);
 
@@ -132,7 +126,7 @@ export function drawMotionTileFrame(
   let pivotY = active.bbox.cy;
   let baseScale = 1;
 
-  if (settings.fitMode === 'auto-mec' && meta.usesEnclosingCircle) {
+  if (settings.fitMode === 'auto-mec' && meta.usesEnclosingCircle && active.mec) {
     pivotX = active.mec.cx;
     pivotY = active.mec.cy;
     baseScale =
@@ -167,7 +161,12 @@ export function drawMotionTileFrame(
     );
     ctx.scale(finalScale, finalScale);
     ctx.translate(-pivotX, -pivotY);
-    ctx.drawImage(active.canvas, 0, 0);
+    if (active.crop) {
+      const { x, y, width, height } = active.crop;
+      ctx.drawImage(active.canvas, x, y, width, height, 0, 0, width, height);
+    } else {
+      ctx.drawImage(active.canvas, 0, 0);
+    }
     ctx.restore();
   };
 

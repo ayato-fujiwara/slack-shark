@@ -1,8 +1,46 @@
 import { describe, expect, it } from 'vitest';
 import { ANIMATION_PRESETS } from '../lib/animations/registry';
 import { computeAnimationFrameState } from '../lib/animations/renderer';
+import { prepareOriginalTile } from '../lib/animations/thumbnailPreview';
 import { computeMinEnclosingCircle, extractBoundaryPoints } from '../lib/processing/geometry';
 import { computeUnionAlphaBBox } from '../lib/processing/preprocess';
+
+describe('original GIF motion tile', () => {
+  const canvas = () => ({ width: 128, height: 128 }) as HTMLCanvasElement;
+  const frames = [100, 200, 700].map(delayMs => ({ canvas: canvas(), delayMs }));
+  const crop = { x: 4, y: 20, width: 120, height: 60 };
+
+  it('plays the cropped source at its own speed while a different preset is active', () => {
+    const at = prepareOriginalTile(frames, undefined, crop)!;
+    for (const [time, index] of [[0, 0], [99, 0], [100, 1], [299, 1], [300, 2], [999, 2], [1000, 0]]) {
+      expect(at(time).canvas).toBe(frames[index].canvas);
+    }
+    expect(at(100).crop).toEqual(crop);
+    expect(at(300).bbox).toEqual({ width: 120, height: 60, cx: 60, cy: 30 });
+    expect(at(1000)).toBe(at(0));
+  });
+
+  it('uses processed frames directly without reapplying the source crop', () => {
+    const processed = frames.map(() => ({
+      canvas: canvas(),
+      bbox: computeUnionAlphaBBox([], 120, 60),
+      mec: { cx: 60, cy: 30, radius: 60 },
+    }));
+    const at = prepareOriginalTile(frames, processed, crop)!;
+    expect(at(1300)).toBe(processed[2]);
+    expect(at(1300).crop).toBeUndefined();
+  });
+
+  it('preserves short and long delays and skips still images', () => {
+    const sequence = [20, 20, 700].map(delayMs => ({ canvas: canvas(), delayMs }));
+    const at = prepareOriginalTile(sequence, undefined, null)!;
+    expect(at(20).canvas).toBe(sequence[1].canvas);
+    expect(at(739).canvas).toBe(sequence[2].canvas);
+    expect(at(740).canvas).toBe(sequence[0].canvas);
+    expect(prepareOriginalTile(undefined, undefined, null)).toBeNull();
+    expect(prepareOriginalTile([sequence[0]], undefined, null)).toBeNull();
+  });
+});
 
 describe('animation math & rotation direction', () => {
   it('bounds the point budget for fragmented masks and still encloses every opaque pixel', () => {

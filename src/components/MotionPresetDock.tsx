@@ -5,7 +5,9 @@ import {
 } from '../lib/animations/registry';
 import {
   drawMotionTileFrame,
+  prepareOriginalTile,
   prepareThumbnailSprite,
+  type ThumbnailSprite,
 } from '../lib/animations/thumbnailPreview';
 import type { PreparedSource } from '../lib/processing/preprocess';
 import type {
@@ -42,8 +44,11 @@ export function MotionPresetDock({
 
   const sprite = useMemo(() => prepareThumbnailSprite(prepared, 112), [prepared]);
 
-  const hasOriginalGif =
-    media.format === 'gif' && Boolean(media.frames && media.frames.length > 1);
+  const originalAt = useMemo(
+    () => prepareOriginalTile(media.frames, prepared.frames, settings.cropRect),
+    [media.frames, prepared.frames, settings.cropRect],
+  );
+  const hasOriginalGif = originalAt !== null;
 
   const visiblePresets = useMemo(() => {
     const base = ANIMATION_PRESETS.filter((p) =>
@@ -57,12 +62,29 @@ export function MotionPresetDock({
   useEffect(() => {
     let rafId = 0;
     const start = performance.now();
-    let lastPaint = 0;
+    let lastPaint = -Infinity;
+    const tileSettings = {
+      ...settings,
+      scale: Math.min(1, settings.scale),
+      offsetX: 0,
+      offsetY: 0,
+    };
+    const originalCtx = canvasMapRef.current.get('original')?.getContext('2d');
+    let lastFrame: ThumbnailSprite | undefined;
 
     const renderAll = (now: number) => {
+      // A GIF frame may last only 20ms. Check each rAF, but paint only changes.
+      if (originalAt && originalCtx) {
+        const frame = originalAt(now - start);
+        if (frame !== lastFrame) {
+          drawMotionTileFrame(originalCtx, TILE_SIZE, frame, 'original', 0, tileSettings);
+          lastFrame = frame;
+        }
+      }
       if (now - lastPaint >= 33) {
         lastPaint = now;
         for (const preset of visiblePresets) {
+          if (preset.id === 'original') continue;
           const canvas = canvasMapRef.current.get(preset.id);
           if (!canvas) continue;
           const ctx = canvas.getContext('2d');
@@ -75,21 +97,16 @@ export function MotionPresetDock({
           const durMs = Math.max(180, durSec * 1000);
           const progress = preset.isAnimated ? ((now - start) % durMs) / durMs : 0;
 
-          drawMotionTileFrame(ctx, TILE_SIZE, sprite, preset.id, progress, {
-            ...settings,
-            scale: Math.min(1, settings.scale),
-            offsetX: 0,
-            offsetY: 0,
-          });
+          drawMotionTileFrame(ctx, TILE_SIZE, sprite, preset.id, progress, tileSettings);
         }
       }
       rafId = requestAnimationFrame(renderAll);
     };
 
     // Draw initial frame immediately before rAF ticks
-    renderAll(performance.now() + 50);
+    renderAll(start);
     return () => cancelAnimationFrame(rafId);
-  }, [sprite, visiblePresets, settings, hasCustomDuration]);
+  }, [sprite, originalAt, visiblePresets, settings, hasCustomDuration]);
 
   const tileStageClass =
     previewTheme === 'light'
@@ -150,7 +167,9 @@ export function MotionPresetDock({
               key={preset.id}
               type="button"
               onClick={() => onSelectAnimation(preset.id)}
-              title={preset.shortDesc}
+              title={preset.id === 'original' && !active
+                ? '元の色と透明度で再生。選択すると編集結果を表示'
+                : preset.shortDesc}
               className={`group flex flex-col overflow-hidden rounded-[2px] border text-left transition ${
                 active
                   ? 'border-[#3B82F6] bg-[#131E33] ring-1 ring-[#3B82F6]/40'
