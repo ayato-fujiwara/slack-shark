@@ -7,7 +7,14 @@ for (const touch of [false, true]) {
     }
 
     test('左上のサメだけが16通りに動き、1周後は元のロゴに戻る', async ({ page }) => {
-      await page.goto('./');
+      // The header can be interactive before the logo PNG arrives on a cold load.
+      let releaseImage!: () => void;
+      const pendingImage = new Promise<void>(resolve => { releaseImage = resolve; });
+      await page.route('**/samples/shark-vector-thumb.png', async route => {
+        await pendingImage;
+        await route.continue();
+      });
+      await page.goto('./', { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'スキップして始める' }).click();
       const logo = page.getByRole('img', { name: 'Slack Shark', exact: true });
       const animation = page.locator('header canvas');
@@ -27,6 +34,7 @@ for (const touch of [false, true]) {
         await page.evaluate(value => { Math.random = () => value; }, (i + 0.5) / 16);
         if (touch) await logo.tap();
         else await logo.hover();
+        if (i === 0) releaseImage();
         await expect(animation).toBeVisible();
         const start = await frame();
         await page.clock.fastForward(100);

@@ -27,11 +27,14 @@ const LOGO_SETTINGS = {
 export function SharkLogo() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef(0);
+  const playOnLoad = useRef(false);
   const [playing, setPlaying] = useState(false);
 
   useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
 
   function play(image: HTMLImageElement) {
+    playOnLoad.current = !image.complete;
+    if (playOnLoad.current) return;
     if (!image.naturalWidth || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
@@ -67,6 +70,9 @@ export function SharkLogo() {
         height={LOGO_SIZE}
         className={playing ? 'opacity-0' : undefined}
         draggable={false}
+        onLoad={event => {
+          if (playOnLoad.current) play(event.currentTarget);
+        }}
         onPointerEnter={event => {
           if (event.pointerType === 'mouse') play(event.currentTarget);
         }}
