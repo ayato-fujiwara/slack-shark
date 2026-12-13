@@ -43,7 +43,7 @@ export function ProjectMenu({ recovery, hasMedia, onOpen }: {
   }, [open]);
 
   return (
-    <div className="relative shrink-0" ref={container}>
+    <div className="shrink-0 md:relative" ref={container}>
       <button
         ref={button}
         type="button"
@@ -68,7 +68,7 @@ export function ProjectMenu({ recovery, hasMedia, onOpen }: {
         <ChevronDown className="size-3 text-[#9CA3AF]" />
       </button>
       {open && (
-        <div id={id} className="absolute top-full -left-24 z-50 mt-1 w-72 max-w-[calc(100vw-24px)] rounded-[4px] border border-[#343A45] bg-[#171A1F] p-1 shadow-xl sm:left-0">
+        <div id={id} className="absolute top-full -left-16 z-50 mt-1 max-h-[65dvh] w-72 max-w-[calc(100vw-24px)] overflow-y-auto rounded-[4px] border border-[#343A45] bg-[#171A1F] p-1 shadow-xl md:left-0">
           <button type="button" className={item} onClick={() => { setOpen(false); onOpen(); }}>
             <FolderOpen className="size-4 text-[#9CA3AF]" />
             プロジェクトを開く…

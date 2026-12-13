@@ -1,10 +1,11 @@
 import type { EditorSettings } from '../../types/emoji';
-import type { PreparedSource } from '../processing/preprocess';
+import { resolveRenderSource, vectorRasterSize, type RenderSource } from '../animations/renderer';
+import type { PreparedSource, VectorRasterSize } from '../processing/preprocess';
 import { encodeAnimatedGif, exportAnimatedGif, withGifUrl } from './gifEncoder';
 import { outputProblem } from './outputCheck';
 
 export type BatchRequest = {
-  source: Pick<PreparedSource, 'bbox' | 'mec'> & { canvas: ImageBitmap };
+  source: Pick<RenderSource, 'bbox' | 'mec' | 'rasterScale'> & { canvas: ImageBitmap };
   jobs: EditorSettings[];
 };
 export type BatchReply = ReturnType<typeof encodeAnimatedGif>;
@@ -48,6 +49,14 @@ async function encodeJobs(
   signal.throwIfAborted();
   const entries: BatchReply[] = [];
   if (!jobs.length) return entries;
+  let size: 0 | VectorRasterSize = 0;
+  for (const job of jobs) {
+    const requested = vectorRasterSize(prepared, job);
+    if (requested > size) size = requested;
+  }
+  const source = await resolveRenderSource(prepared, size);
+  signal.throwIfAborted();
+
   const add = (entry: BatchReply) => {
     if (zipProgress) {
       const problem = outputProblem(entry);
@@ -64,12 +73,12 @@ async function encodeJobs(
     let canvas: ImageBitmap | undefined;
     let onAbort: (() => void) | undefined;
     try {
-      canvas = await createImageBitmap(prepared.canvas);
+      canvas = await createImageBitmap(source.canvas);
       signal.throwIfAborted();
       const thread = new Worker(new URL('./gifBatch.worker.ts', import.meta.url), { type: 'module' });
       worker = thread;
       const request: BatchRequest = {
-        source: { canvas, bbox: prepared.bbox, mec: prepared.mec }, jobs,
+        source: { canvas, bbox: source.bbox, mec: source.mec, rasterScale: source.rasterScale }, jobs,
       };
       await new Promise<void>((resolve, reject) => {
         onAbort = () => reject(signal.reason);
@@ -101,7 +110,7 @@ async function encodeJobs(
   for (const settings of jobs.slice(entries.length)) {
     if (zipProgress) await yieldToUiFrame();
     signal.throwIfAborted();
-    add(encodeAnimatedGif(prepared, settings));
+    add(encodeAnimatedGif(source, settings));
   }
   return entries;
 }

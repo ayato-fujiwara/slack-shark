@@ -1,4 +1,4 @@
-import type { LoadedMedia, SourceFormat } from '../../types/emoji';
+import type { LoadedMedia, SourceFormat, VectorRegion } from '../../types/emoji';
 
 function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -11,8 +11,8 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
 
 function drawNormalizedImage(
   img: HTMLImageElement,
-  targetMaxDim = 1024,
-  scaleSvgToTarget = false,
+  isSvg: boolean,
+  region?: VectorRegion,
 ): HTMLCanvasElement {
   const natW = img.naturalWidth || 512;
   const natH = img.naturalHeight || 512;
@@ -20,20 +20,23 @@ function drawNormalizedImage(
 
   let width = natW;
   let height = natH;
-  if (scaleSvgToTarget || maxSide > targetMaxDim) {
-    const scale = targetMaxDim / maxSide;
+  if (isSvg || maxSide > 1024) {
+    const scale = 1024 / maxSide;
     width = Math.max(1, Math.round(natW * scale));
     height = Math.max(1, Math.round(natH * scale));
   }
 
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = region ? Math.ceil(region.width * region.scale) : width;
+  canvas.height = region ? Math.ceil(region.height * region.scale) : height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
     throw new Error('Canvas 2D コンテキストの初期化に失敗しました。');
   }
-  ctx.clearRect(0, 0, width, height);
+  if (region) {
+    ctx.scale(region.scale, region.scale);
+    ctx.translate(-region.x, -region.y);
+  }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, width, height);
@@ -49,7 +52,7 @@ export async function loadRasterOrSvg(
   const url = URL.createObjectURL(file);
   try {
     const img = await loadImageElement(url);
-    const canvas = drawNormalizedImage(img, 1024, format === 'svg');
+    const canvas = drawNormalizedImage(img, format === 'svg');
     return {
       fileName,
       baseName,
@@ -57,6 +60,9 @@ export async function loadRasterOrSvg(
       width: canvas.width,
       height: canvas.height,
       canvas,
+      renderPage: format === 'svg'
+        ? async (_page, region) => drawNormalizedImage(img, true, region)
+        : undefined,
     };
   } finally {
     URL.revokeObjectURL(url);

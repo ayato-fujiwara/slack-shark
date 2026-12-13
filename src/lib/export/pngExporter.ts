@@ -1,6 +1,6 @@
 import type { EditorSettings, PngExportResult } from '../../types/emoji';
 import { normalizeSlackShortcode } from '../animations/registry';
-import { renderEmojiFrame } from '../animations/renderer';
+import { renderEmojiFrame, resolveRenderSource, vectorRasterSize } from '../animations/renderer';
 import {
   countBorderClipPixels,
   hasVisiblePixels,
@@ -16,7 +16,8 @@ export async function exportStaticPng(
     ...settings,
     animation: 'static',
   };
-  const canvas = renderEmojiFrame(prepared, staticSettings, 0, {
+  const source = await resolveRenderSource(prepared, vectorRasterSize(prepared, staticSettings));
+  const canvas = renderEmojiFrame(source, staticSettings, 0, {
     outputSize: 128,
     forGif: false,
   });

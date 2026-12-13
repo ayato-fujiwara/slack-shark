@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/ayato-fujiwara/slack-shark/compare/v0.3.0...v0.4.0) (2026-12-13)
+
+[日本語で読む](https://github.com/ayato-fujiwara/slack-shark/blob/v0.4.0/CHANGELOG.ja.md#v040)
+
+### Features
+
+* Read Japanese release notes from the version badge, browse earlier releases, and open the original English notes on GitHub.
+* Choose from 24 motion presets, including nine new ones for bowing, showing a check mark, thinking, dashing, sweating, flattening, floating hearts, confetti, and diving.
+* Collapse the header on phones while keeping the file picker, output size, and save button in reach. Motion previews and labels now fit on narrow screens.
+* Animate the shark logo on hover or tap without triggering editor actions. ([70ef73a](https://github.com/ayato-fujiwara/slack-shark/commit/70ef73a5c4704a41c66432ff283480264553c522))
+
+### Bug Fixes
+
+* Keep Live and Split previews sharp on high-density displays and preserve fine details in cropped or enlarged SVG, PDF, and PDF-compatible Illustrator files when exporting GIFs and PNGs.
+* Play the first logo animation even when the shark image is still loading. ([d57f836](https://github.com/ayato-fujiwara/slack-shark/commit/d57f8368e53de091c1d728020bf6de9a594de916))
+
 ## [0.3.0](https://github.com/ayato-fujiwara/slack-shark/compare/v0.2.0...v0.3.0) (2026-12-13)
 
 

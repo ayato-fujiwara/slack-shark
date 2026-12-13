@@ -96,7 +96,28 @@ describe('animation math & rotation direction', () => {
     }
   });
 
-  it('keeps default bounce, shake, glitch, and other non-peek presets clear of 128x128 borders', () => {
+  it('repeats the same pose and effects after a loop and responds to intensity', () => {
+    const motions = [
+      'bow', 'check', 'thinking', 'dash', 'sweat', 'flatten', 'hearts', 'confetti', 'dive',
+    ] as const;
+    for (const id of motions) {
+      const frame = (t: number, intensity: number) =>
+        computeAnimationFrameState(id, t, { direction: 'ccw', intensity, easing: 'linear' });
+      expect(frame(0.25, 20), id).toEqual(frame(1.25, 20));
+      expect(frame(0.25, 180), id).not.toEqual(frame(0.25, 20));
+    }
+  });
+
+  it('holds a single deep bow and starts the dive above the water', () => {
+    const options = { direction: 'ccw', intensity: 100, easing: 'linear' } as const;
+    const bow = computeAnimationFrameState('bow', 0.4, options);
+    expect(bow.rotationRad).toBeLessThan(-Math.PI / 4);
+    expect(bow.rotationRad).toBe(computeAnimationFrameState('bow', 0.5, options).rotationRad);
+    expect(computeAnimationFrameState('dive', 0, options).tyNorm).toBeLessThan(0);
+    expect(computeAnimationFrameState('dive', 0.6, options).tyNorm).toBeGreaterThan(0.5);
+  });
+
+  it('keeps the default subject within 128x128 except during intentional exits', () => {
     const shapes = [
       { name: 'circle-100', w: 100, h: 100, mecRadius: 50, points: Array.from({ length: 16 }, (_, i) => ({ x: 50 * Math.cos((2 * Math.PI * i) / 16), y: 50 * Math.sin((2 * Math.PI * i) / 16) })) },
       { name: 'square-100', w: 100, h: 100, mecRadius: 50 * Math.SQRT2, points: [{ x: -50, y: -50 }, { x: 50, y: -50 }, { x: 50, y: 50 }, { x: -50, y: 50 }] },
@@ -105,7 +126,6 @@ describe('animation math & rotation direction', () => {
 
     const availDiameter = 128 - 4 * 2; // default paddingPx=4
     for (const preset of ANIMATION_PRESETS) {
-      if (preset.id === 'peek') continue; // peek intentionally slides in from bottom edge
       for (const shape of shapes) {
         const baseScale = preset.usesEnclosingCircle
           ? (availDiameter * 0.5 * preset.headroomScale) / shape.mecRadius
@@ -129,10 +149,15 @@ describe('animation math & rotation direction', () => {
               const ry = sx * sin + sy * cos;
               const outX = 64 + st.txNorm * 128 + extraX + rx;
               const outY = 64 + st.tyNorm * 128 + ry;
-              expect(outX, `${preset.id}/${shape.name}@${k}`).toBeGreaterThan(1);
-              expect(outX, `${preset.id}/${shape.name}@${k}`).toBeLessThan(127);
+              // Dash wraps horizontally, while peek and dive exit below the stage.
+              if (st.effect?.kind !== 'dash' || !st.effect.wrapX) {
+                expect(outX, `${preset.id}/${shape.name}@${k}`).toBeGreaterThan(1);
+                expect(outX, `${preset.id}/${shape.name}@${k}`).toBeLessThan(127);
+              }
               expect(outY, `${preset.id}/${shape.name}@${k}`).toBeGreaterThan(1);
-              expect(outY, `${preset.id}/${shape.name}@${k}`).toBeLessThan(127);
+              if (preset.id !== 'peek' && preset.id !== 'dive') {
+                expect(outY, `${preset.id}/${shape.name}@${k}`).toBeLessThan(127);
+              }
             }
           }
         }

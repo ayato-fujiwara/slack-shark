@@ -14,6 +14,8 @@
     scrollbar-color: #2c3038 #111316;
   }
 
+  html:has(dialog[open]) { overflow: hidden; }
+
   :is(button, a, input, canvas):focus-visible,
   .position-preview:focus {
     outline: 2px solid #60a5fa;
@@ -32,6 +34,111 @@
   *::-webkit-scrollbar-thumb {
     background-color: #2c3038;
     border-radius: 1px;
+  }
+}
+
+/* Keep both rows of actions in the column beside the logo on phones. */
+@media (width < 48rem) {
+  .studio-header ~ * :focus-visible { scroll-margin-top: 48px; }
+  .studio-header[data-compact="false"] ~ * :focus-visible { scroll-margin-top: 130px; }
+
+  .studio-header {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand files toggle"
+      "brand exports exports";
+    gap: 6px 8px;
+    padding: 8px 10px;
+  }
+
+  .header-brand { grid-area: brand; }
+  .header-toggle { grid-area: toggle; }
+  .header-exports, .header-limit { grid-area: exports; }
+  .header-exports { gap: 6px; }
+
+  .header-files {
+    grid-area: files;
+    position: relative;
+    justify-content: space-between;
+    max-width: 380px;
+  }
+
+  .header-files > button, .header-files > div > button, .header-exports > button {
+    height: 32px;
+    font-size: 12px;
+  }
+
+  .header-files > [data-tour-trigger] { width: 32px; }
+  .header-exports > button { padding-inline: 12px; }
+  .header-exports > button:last-child { padding-inline: 16px; }
+
+  .studio-header[data-compact="false"] .shark-logo {
+    width: 56px;
+    height: 56px;
+  }
+
+  .studio-header[data-compact="false"] .header-navigation {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid #26292e;
+    padding-top: 6px;
+  }
+
+  .studio-header[data-compact="true"] {
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "brand files info exports toggle";
+    padding-block: 0;
+  }
+
+  .studio-header[data-compact="true"] .header-info {
+    grid-area: info;
+    justify-self: center;
+  }
+
+  .studio-header[data-compact="true"] .header-limit {
+    grid-column: info-start / exports-end;
+    justify-self: center;
+  }
+
+  @media (width < 40rem) {
+    .header-brand { display: contents; }
+    .header-brand .shark-logo { grid-area: brand; }
+    .header-version {
+      grid-area: exports;
+      justify-self: end;
+      min-height: 32px;
+      order: 3;
+    }
+    .header-exports, .header-limit { justify-self: start; }
+    .header-exports > button[aria-busy="true"] svg { display: none; }
+  }
+
+  @media (width >= 380px) {
+    .header-views button { font-size: 12px; }
+    .header-info [role="status"] { font-size: 11px; }
+  }
+
+  @media (width < 380px) {
+    .studio-header { padding-inline: 8px; column-gap: 6px; }
+    .header-files > button, .header-files > div > button, .header-exports > button {
+      padding-inline: 6px;
+      font-size: 11px;
+    }
+    .header-exports > button:last-child { padding-inline: 9px; }
+  }
+
+  @media (width < 355px) {
+    .studio-header { column-gap: 4px; }
+    .header-files > div > button { min-width: 32px; justify-content: center; padding-inline: 4px; }
+    .header-files > div > button .lucide-chevron-down { display: none; }
+    .header-views button { padding-inline: 6px; }
+    .header-info [role="status"] { font-size: 9px; }
   }
 }
 

@@ -1,10 +1,85 @@
 import { expect, test, type Locator } from '@playwright/test';
+import { ANIMATION_PRESETS } from '../src/lib/animations/registry';
 
 test.use({
   viewport: { width: 390, height: 664 },
   deviceScaleFactor: 3,
   isMobile: true,
   hasTouch: true,
+});
+
+test('スマホのヘッダーは2行を揃え、スクロール中も開く・容量・保存を残す', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'スキップして始める' }).tap();
+  await page.getByText('イラスト (.ai)', { exact: true }).tap();
+  const header = page.locator('header');
+  const logo = header.getByRole('img', { name: 'Slack Shark' });
+  const open = header.getByRole('button', { name: '開く…', exact: true });
+  const png = header.getByRole('button', { name: 'PNG', exact: true });
+  const save = header.getByRole('button', { name: 'GIF保存' });
+  const toggle = header.getByRole('button', { name: /^ヘッダーを/ });
+  await expect(save).toBeEnabled();
+  await expect(logo).toHaveCSS('width', '56px');
+  const first = (await open.boundingBox())!;
+  const second = (await png.boundingBox())!;
+  expect(first.x).toBe(second.x);
+  expect(first.y + first.height).toBeLessThan(second.y);
+  const shark = (await logo.boundingBox())!;
+  expect(shark.x + shark.width).toBeLessThan(first.x);
+  expect(shark.y + shark.height / 2).toBeCloseTo((first.y + second.y + second.height) / 2);
+
+  const dock = page.locator('[data-tour="motion-dock"]');
+  const start = (await dock.boundingBox())!.y;
+  await page.evaluate(() => window.scrollTo(0, 160));
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(logo).toHaveCSS('width', '28px');
+  expect(await header.boundingBox()).toMatchObject({ y: 0, height: 48 });
+  expect((await dock.boundingBox())!.y).toBeCloseTo(start - 160);
+  await expect(open).toBeVisible();
+  await expect(header.getByRole('status')).toContainText('128 KB');
+  await expect(save).toBeEnabled();
+  await expect(png).toBeHidden();
+  await toggle.tap();
+  await expect(png).toBeVisible();
+  await page.evaluate(() => window.scrollBy(0, 30));
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await toggle.tap();
+  await expect(png).toBeHidden();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(logo).toHaveCSS('width', '56px');
+  await expect(png).toBeVisible();
+  expect(await page.pageErrors()).toEqual([]);
+});
+
+test('「すべて」の全タイルにモーションの見本と名前が収まる', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'スキップして始める' }).tap();
+  await page.getByText('イラスト (.ai)', { exact: true }).tap();
+  const dock = page.locator('[data-tour="motion-dock"]');
+  const tiles = dock.locator('button:has(canvas)');
+  const presets = ANIMATION_PRESETS.filter(preset => preset.id !== 'original');
+  await dock.getByRole('button', { name: 'リアクション' }).tap();
+  await expect(tiles).toHaveText(presets.filter(p => p.category === 'reaction').map(p => p.label));
+  await dock.getByRole('button', { name: 'すべて' }).tap();
+  await expect(tiles).toHaveText(presets.map(p => p.label));
+  for (const width of [640, 320, 360, 390]) {
+    await page.setViewportSize({ width, height: 664 });
+    const clipped = await tiles.evaluateAll(buttons => buttons.filter(button => {
+      const tile = button.getBoundingClientRect();
+      const preview = button.querySelector('canvas')!.getBoundingClientRect();
+      const label = button.querySelector('span')!;
+      const name = label.getBoundingClientRect();
+      return preview.top < tile.top || preview.bottom > name.top || name.bottom > tile.bottom ||
+        label.scrollWidth > label.clientWidth ||
+        tile.bottom > button.parentElement!.getBoundingClientRect().bottom;
+    }).map(button => button.textContent));
+    expect(clipped).toEqual([]);
+  }
+  const last = tiles.last();
+  await last.tap();
+  await expect(last).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'GIF保存' })).toBeEnabled();
+  expect(await page.pageErrors()).toEqual([]);
 });
 
 // WebKit exposes gesture events but Playwright cannot drive two fingers there.

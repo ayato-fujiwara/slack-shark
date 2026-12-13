@@ -1,11 +1,13 @@
 import type { AnimationId, EditorSettings } from '../../types/emoji';
 import { findFrameIndexAtTimeMs } from '../export/gifDecoder';
 import { applyHueShiftRgba, binarizeAlphaForGif } from '../processing/imageEffects';
-import type { PreparedSource } from '../processing/preprocess';
+import type { PreparedSource, VectorRasterSize } from '../processing/preprocess';
+import { ease, hold, paintMotionLayers, pulse, ramp, type MotionEffect } from './motionEffects';
 import { getAnimationMeta } from './registry';
 
-export type RenderSource = Omit<PreparedSource, 'canvas'> & {
+export type RenderSource = Omit<PreparedSource, 'canvas' | 'renderVector'> & {
   canvas: HTMLCanvasElement | ImageBitmap;
+  rasterScale?: number;
 };
 export type RenderCanvas = HTMLCanvasElement | OffscreenCanvas;
 type RenderContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -27,6 +29,7 @@ export interface AnimationFrameState {
   hueDeg: number;
   glitchOffsetNorm: number;
   sparkles: SparkleStar[];
+  effect?: MotionEffect;
 }
 
 function applyEasing(t: number, mode: EditorSettings['easing']): number {
@@ -53,6 +56,8 @@ export function computeAnimationFrameState(
   const rawT = ((progress01 % 1) + 1) % 1;
   const dirSign = settings.direction === 'ccw' ? -1 : 1;
   const amp = Math.max(0.1, Math.min(2.0, settings.intensity / 100));
+  // Keep gestures legible at 20% and leave room for their marks at 180%.
+  const strength = 0.5 + 0.5 * amp;
 
   const state: AnimationFrameState = {
     txNorm: 0,
@@ -152,6 +157,41 @@ export function computeAnimationFrameState(
       return state;
     }
 
+    case 'bow': {
+      // One deliberate dip with a hold, distinct from the two quick nods.
+      const dip = hold(rawT, 0.04, 0.32, 0.55, 0.9);
+      state.txNorm = -0.06 * dip * strength;
+      state.tyNorm = 0.11 * dip;
+      state.rotationRad = -0.86 * dip * strength;
+      state.scaleX = 1 - 0.13 * dip;
+      state.scaleY = 1 - 0.23 * dip;
+      state.effect = { kind: 'bow', accent: hold(rawT, 0.24, 0.34, 0.5, 0.62) };
+      return state;
+    }
+
+    case 'check': {
+      const k = hold(rawT, 0.04, 0.27, 0.8, 0.95);
+      state.txNorm = -0.08 * k;
+      state.tyNorm = -0.04 * k + 0.04 * strength * pulse(rawT, 0.23, 0.38);
+      state.rotationRad = -0.09 * k * strength;
+      state.scaleX = state.scaleY = 1 - 0.09 * k;
+      state.effect = {
+        kind: 'check',
+        size: k + 0.1 * strength * pulse(rawT, 0.22, 0.34),
+        stroke: ramp(rawT, 0.24, 0.47),
+      };
+      return state;
+    }
+
+    case 'thinking': {
+      const lean = hold(rawT, 0.03, 0.26, 0.74, 0.96);
+      state.tyNorm = 0.1 * lean;
+      state.rotationRad = 0.24 * lean * strength;
+      state.scaleX = state.scaleY = 1 - 0.1 * lean;
+      state.effect = { kind: 'thinking', t: rawT, strength };
+      return state;
+    }
+
     case 'shake': {
       const fastX = Math.sin(2 * Math.PI * rawT * 4);
       const fastY = Math.cos(2 * Math.PI * rawT * 3);
@@ -203,6 +243,50 @@ export function computeAnimationFrameState(
       return state;
     }
 
+    case 'dash': {
+      const windup = hold(rawT, 0.01, 0.21, 0.21, 0.36);
+      const speed = hold(rawT, 0.19, 0.34, 0.54, 0.79);
+      const travel = ease(rawT, 0.23, 0.76);
+      // Wrap once across the horizontal seam, including both edges of the sprite.
+      const stride = 144;
+      const shift = (travel < 0.5 ? -travel : 1 - travel) * stride;
+      state.txNorm = (shift + 12 * windup * strength - 4 * pulse(rawT, 0.76, 0.91)) / 128;
+      state.rotationRad = (-0.68 * speed + 0.13 * windup) * strength;
+      state.scaleX = 1 - 0.13 * windup + 0.07 * speed;
+      state.scaleY = 1 - 0.17 * speed;
+      state.effect = {
+        kind: 'dash', t: rawT, speed: speed * strength,
+        wrapX: travel > 0 && travel < 1 ? (travel < 0.5 ? stride : -stride) : 0,
+      };
+      return state;
+    }
+
+    case 'sweat': {
+      const shock = hold(rawT, 0.03, 0.18, 0.72, 0.96);
+      const wiggle = pulse(rawT, 0.09, 0.56) * Math.sin(18 * Math.PI * rawT) * strength;
+      state.txNorm = -0.085 * shock + 0.022 * wiggle;
+      state.tyNorm = -0.07 * strength * pulse(rawT, 0.06, 0.31) + 0.04 * shock;
+      state.rotationRad = 0.07 * wiggle;
+      state.scaleX = state.scaleY = 1 - 0.1 * shock;
+      state.effect = {
+        kind: 'sweat',
+        size: hold(rawT, 0.1, 0.3, 0.64, 0.82) + 0.09 * strength * pulse(rawT, 0.24, 0.38),
+        fall: ramp(rawT, 0.32, 0.84),
+      };
+      return state;
+    }
+
+    case 'flatten': {
+      const squash = hold(rawT, 0.09, 0.29, 0.64, 0.82)
+        + 0.07 * pulse(rawT, 0.26, 0.32) - 0.07 * pulse(rawT, 0.32, 0.42);
+      const recoil = pulse(rawT, 0.82, 0.92) - 0.38 * pulse(rawT, 0.92, 1);
+      state.scaleX = 1 + 0.23 * squash - 0.12 * recoil;
+      state.scaleY = 1 - (0.4 + 0.3 * strength) * squash + 0.1 * recoil;
+      state.tyNorm = 0.38 * (1 - state.scaleY);
+      state.effect = { kind: 'flatten', accent: pulse(rawT, 0.23, 0.47) };
+      return state;
+    }
+
     case 'party': {
       const phase = 2 * Math.PI * rawT;
       state.txNorm = Math.sin(phase) * (0.075 * amp) * dirSign;
@@ -237,6 +321,35 @@ export function computeAnimationFrameState(
           color: sp.color,
         };
       });
+      return state;
+    }
+
+    case 'hearts': {
+      const k = hold(rawT, 0.04, 0.34, 0.74, 0.96);
+      state.txNorm = 0.11 * k;
+      state.tyNorm = 0.07 * k;
+      state.rotationRad = 0.14 * k * strength;
+      state.scaleX = state.scaleY = 1 - 0.12 * k;
+      state.effect = { kind: 'hearts', t: rawT, strength };
+      return state;
+    }
+
+    case 'confetti': {
+      const jump = pulse(rawT, 0.04, 0.45);
+      state.tyNorm = 0.07 - 0.15 * jump * strength;
+      state.rotationRad = -0.17 * jump * strength;
+      state.effect = { kind: 'confetti', t: rawT, strength };
+      return state;
+    }
+
+    case 'dive': {
+      // Start above the water so the first GIF frame also works as a still.
+      const t = (rawT + 0.34) % 1;
+      const leap = hold(t, 0, 0.31, 0.5, 0.86);
+      state.txNorm = 0.125 - 0.25 * hold(t, 0.02, 0.82, 0.84, 1);
+      state.tyNorm = (86 - (91 + 8 * strength) * leap) / 128;
+      state.rotationRad = -(1.1 + 0.66 * strength) * hold(t, 0.31, 0.69, 0.85, 0.99);
+      state.effect = { kind: 'dive', t, strength };
       return state;
     }
   }
@@ -277,6 +390,43 @@ function makeCanvas(width: number, height: number): RenderCanvas {
   return c;
 }
 
+function subjectPlacement(source: RenderSource, settings: EditorSettings, size: number) {
+  const meta = getAnimationMeta(settings.animation);
+  const auto = settings.fitMode === 'auto-mec';
+  const circle = auto && meta.usesEnclosingCircle;
+  const pivot = circle ? source.mec : source.bbox;
+  const span = circle
+    ? 2 * Math.max(1, source.mec.radius)
+    : Math.max(1, source.bbox.width, source.bbox.height);
+  const available = Math.max(16, size - 2 * settings.paddingPx * (size / 128));
+  const scale = (available * (auto ? meta.headroomScale : 1) / span) * settings.scale;
+  return { pivot, scale };
+}
+
+/** Use a single raster for a whole loop, including the largest animated pose. */
+export function vectorRasterSize(
+  source: PreparedSource,
+  settings: EditorSettings,
+  renderSize = settings.supersample ? 512 : 128,
+): 0 | VectorRasterSize {
+  if (!source.renderVector) return 0;
+  const { scale } = subjectPlacement(source, settings, renderSize);
+  // The largest stretch among the presets is 1.374x (zoom at full intensity).
+  const peakScale = scale * (settings.animation === 'static' ? 1 : 1.4);
+  if (peakScale <= 1) return 0;
+  return Math.max(source.canvas.width, source.canvas.height) * peakScale <= 1024 ? 1024 : 2048;
+}
+
+export async function resolveRenderSource(
+  source: PreparedSource,
+  size: 0 | VectorRasterSize,
+): Promise<RenderSource> {
+  if (!size || !source.renderVector) return source;
+  const canvas = await source.renderVector(size);
+  const rasterScale = size / Math.max(source.canvas.width, source.canvas.height);
+  return { canvas, rasterScale, bbox: source.bbox, mec: source.mec };
+}
+
 /**
  * Renders a single emoji frame at `outputSize x outputSize` (default 128x128),
  * using 4x supersampling (`512x512` -> `128x128`) when enabled and optional
@@ -296,7 +446,6 @@ export function renderEmojiFrame(
   const outputSize = options.outputSize ?? 128;
   const forGif = options.forGif ?? false;
   const quantizeStep = options.quantizeStep ?? 1;
-  const meta = getAnimationMeta(settings.animation);
 
   // Choose active frame if preserving original GIF frames
   let activePrepared = prepared;
@@ -341,34 +490,7 @@ export function renderEmojiFrame(
     settings,
   );
 
-  // Determine pivot and base scale for clean fit without border clipping
-  const paddingInRender = settings.paddingPx * (renderSize / 128);
-  const availDiameter = Math.max(16, renderSize - paddingInRender * 2);
-
-  let pivotX = activePrepared.bbox.cx;
-  let pivotY = activePrepared.bbox.cy;
-  let baseScale = 1;
-
-  if (settings.fitMode === 'auto-mec') {
-    if (meta.usesEnclosingCircle) {
-      pivotX = activePrepared.mec.cx;
-      pivotY = activePrepared.mec.cy;
-      baseScale =
-        (availDiameter * 0.5 * meta.headroomScale) /
-        Math.max(1, activePrepared.mec.radius);
-    } else {
-      const span = Math.max(1, activePrepared.bbox.width, activePrepared.bbox.height);
-      baseScale = (availDiameter * meta.headroomScale) / span;
-    }
-  } else if (settings.fitMode === 'bbox') {
-    const span = Math.max(1, activePrepared.bbox.width, activePrepared.bbox.height);
-    baseScale = availDiameter / span;
-  } else {
-    const span = Math.max(1, activePrepared.bbox.width, activePrepared.bbox.height);
-    baseScale = availDiameter / span;
-  }
-
-  const finalBaseScale = baseScale * settings.scale;
+  const { pivot, scale } = subjectPlacement(activePrepared, settings, renderSize);
   const userOffsetX = settings.offsetX * (renderSize / 128);
   const userOffsetY = settings.offsetY * (renderSize / 128);
   const baseRotRad = (settings.baseRotationDeg * Math.PI) / 180;
@@ -392,8 +514,12 @@ export function renderEmojiFrame(
       animState.scaleX * (settings.flipH ? -1 : 1),
       animState.scaleY * (settings.flipV ? -1 : 1),
     );
-    ctx.scale(finalBaseScale, finalBaseScale);
-    ctx.translate(-pivotX, -pivotY);
+    ctx.scale(scale, scale);
+    ctx.translate(-pivot.cx, -pivot.cy);
+    if (activePrepared.rasterScale) {
+      const step = 1 / activePrepared.rasterScale;
+      ctx.scale(step, step);
+    }
     ctx.drawImage(srcCanvas, 0, 0);
     ctx.restore();
   };
@@ -421,6 +547,8 @@ export function renderEmojiFrame(
     const sliceData = hiCtx.getImageData(0, sliceY, renderSize, sliceH);
     hiCtx.clearRect(0, sliceY, renderSize, sliceH);
     hiCtx.putImageData(sliceData, Math.round(offsetPx * 0.9), sliceY);
+  } else if (animState.effect) {
+    paintMotionLayers(hiCtx, renderSize, animState.effect, dx => drawSubject(hiCtx, activePrepared.canvas, dx));
   } else {
     drawSubject(hiCtx, activePrepared.canvas);
   }
