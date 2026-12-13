@@ -11,6 +11,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectControls } from '../hooks/useProjectRecovery';
 import { ProjectMenu } from './ProjectControls';
+import { SharkLogo } from './SharkLogo';
 import { normalizeSlackShortcode } from '../lib/animations/registry';
 import {
   SAMPLE_PRESETS,
@@ -179,14 +180,7 @@ export function TopBar({
       {/* Group 1: Brand & File Controls */}
       <div className="order-1 flex shrink-0 items-center gap-2">
         <div className="flex shrink-0 items-center gap-1.5">
-          <img
-            src={SAMPLE_SHARK_THUMB_URL}
-            alt="Slack Shark"
-            width={28}
-            height={28}
-            className="shrink-0 object-contain"
-            draggable={false}
-          />
+          <SharkLogo />
           <span className="hidden whitespace-nowrap text-[11px] font-bold tracking-[0.08em] text-[#F3F4F6] uppercase sm:inline">
             Slack Shark
           </span>

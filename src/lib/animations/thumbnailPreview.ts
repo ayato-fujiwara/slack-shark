@@ -1,12 +1,13 @@
 import type { AnimationId, CropRect, EditorSettings, SourceFrame } from '../../types/emoji';
 import { findFrameIndexAtTimeMs } from '../export/gifDecoder';
 import type { AlphaBBox, EnclosingCircle } from '../processing/geometry';
+import { applyHueShiftRgba } from '../processing/imageEffects';
 import type { PreparedSource } from '../processing/preprocess';
 import { getAnimationMeta } from './registry';
 import { computeAnimationFrameState } from './renderer';
 
 export interface ThumbnailSprite {
-  canvas: HTMLCanvasElement;
+  canvas: HTMLCanvasElement | HTMLImageElement;
   bbox: Pick<AlphaBBox, 'width' | 'height' | 'cx' | 'cy'>;
   mec?: EnclosingCircle;
   crop?: CropRect;
@@ -143,11 +144,12 @@ export function drawMotionTileFrame(
   const userOffsetX = settings.offsetX * (pixelSize / 128);
   const userOffsetY = settings.offsetY * (pixelSize / 128);
   const baseRotRad = (settings.baseRotationDeg * Math.PI) / 180;
+  const supportsFilter = typeof ctx.filter === 'string';
 
   const paintPass = (extraTx = 0, alpha = 1, filterStr = 'none') => {
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.filter = filterStr;
+    if (supportsFilter) ctx.filter = filterStr;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.translate(
@@ -182,6 +184,13 @@ export function drawMotionTileFrame(
     paintPass(0, 1, hueFilter);
   } else {
     paintPass(0, 1, hueFilter);
+  }
+
+  // WebKit without canvas filters would otherwise show a static rainbow preset.
+  if (!supportsFilter && animState.hueDeg !== 0) {
+    const frame = ctx.getImageData(0, 0, pixelSize, pixelSize);
+    applyHueShiftRgba(frame.data, animState.hueDeg);
+    ctx.putImageData(frame, 0, 0);
   }
 
   if (animState.sparkles.length > 0) {
