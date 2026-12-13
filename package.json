@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "version": "node -e \"const fs=require('node:fs');const v=JSON.parse(fs.readFileSync('package.json','utf8')).version;fs.writeFileSync('.release-please-manifest.json',JSON.stringify({'.':v},null,2)+'\\n')\" && git add .release-please-manifest.json"
   },
   "dependencies": {
@@ -26,6 +27,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@tailwindcss/vite": "^4.0.9",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",

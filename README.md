@@ -69,11 +69,28 @@ npm test
 npm run build
 ```
 
+### ブラウザでの回帰テスト
+
+初回は `npm ci` の後に `npx playwright install --only-shell chromium webkit` を実行します。Linux でシステム依存関係も必要な場合は `--with-deps` を追加してください。
+
+```bash
+npm run build
+npm run test:e2e
+```
+
+Playwright が `dist/` を `127.0.0.1:4173` で一時配信します。Pages と同じパスで検査する場合は、ビルドとテストの両方に `VITE_BASE_PATH=/slack-shark/` を設定してください。ブラウザを絞る場合は `npm run test:e2e -- --project=webkit` のように指定できます。
+
+- Chromium と WebKit で、トリミングの取消と下書きの保護、連打時の保存件数、容量超過からの復帰、6速度ZIPの中止と再実行を検査します。ダウンロードしたGIFを復号し、元の動きとコマの表示時間、ZIP内の6件の名前と周期を照合します。
+- モバイル表示ではメインとSplitでのジェスチャー処理を検査します。Chromium ではさらにドラッグとピンチを送信し、枠内で画像だけが動き、枠外でページをスクロールできることを確認します。iPhone実機での確認は別途必要です。
+- 失敗したテストの画面、操作記録、取得済みの保存ファイルは `test-results/` に残ります。操作記録は `npx playwright show-trace <trace.zipのパス>` で開けます。
+
 ---
 
 ## デプロイ（GitHub Pages）
 
-`.github/workflows/deploy.yml` により、`main` ブランチへのプッシュ時に自動でテスト・ビルド・GitHub Pages へのデプロイが実行されます。
+`.github/workflows/deploy.yml` は `main` 宛てのプルリクエストと `main` へのプッシュで、型検査・単体テスト・本番ビルド・ブラウザテストを実行します。ブラウザテストが失敗した場合は GitHub Actions の実行画面から `browser-failures-<試行番号>` を7日間ダウンロードできます。
+
+プルリクエストでは公開しません。`main` へのプッシュまたは `main` での手動実行では、すべての検査に合格した `dist/` をそのまま GitHub Pages に公開します。
 
 ---
 
