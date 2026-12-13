@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -29,7 +30,8 @@ import {
 } from '../lib/export/gifDecoder';
 import { computeFrameSchedule } from '../lib/export/gifEncoder';
 import { SAMPLE_PRESETS, type SampleId } from '../lib/loaders/sampleLoader';
-import { clampOffset, nudgePreview } from '../lib/previewPosition';
+import { clampPreviewScale, PreviewGesture } from '../lib/previewGesture';
+import { nudgePreview } from '../lib/previewPosition';
 import { rgbToHex } from '../lib/processing/backgroundRemove';
 import { AUTO_CROP_ASPECT_THRESHOLD } from '../lib/processing/crop';
 import { prepareMediaSource, type PreparedSource } from '../lib/processing/preprocess';
@@ -105,12 +107,31 @@ export function CanvasViewport({
   const scaleRef = useRef(settings.scale);
   scaleRef.current = settings.scale;
 
-  const dragOriginRef = useRef<{
-    clientX: number;
-    clientY: number;
-    startOffsetX: number;
-    startOffsetY: number;
+  const gestureRef = useRef<{
+    target: HTMLDivElement;
+    pointerType: string;
+    gesture: PreviewGesture;
   } | null>(null);
+
+  // Cancel native Safari gestures only on editable previews. React's delegated
+  // touchmove listener is passive, so it cannot cancel page scrolling.
+  const bindPreview = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const preventDefault = (event: Event) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    const events = ['touchmove', 'gesturestart', 'gesturechange'];
+    for (const name of events) {
+      node.addEventListener(name, preventDefault, { passive: false });
+    }
+    return () => {
+      for (const name of events) node.removeEventListener(name, preventDefault);
+      if (gestureRef.current?.target === node) {
+        gestureRef.current = null;
+        setIsDraggingOffset(false);
+      }
+    };
+  }, []);
 
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const splitDarkRef = useRef<HTMLCanvasElement | null>(null);
@@ -176,9 +197,7 @@ export function CanvasViewport({
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       const delta = e.deltaY < 0 ? 0.04 : -0.04;
-      const nextScale = Number(
-        Math.max(0.4, Math.min(2.0, scaleRef.current + delta)).toFixed(2),
-      );
+      const nextScale = clampPreviewScale(scaleRef.current + delta);
       onUpdateSettings({ scale: nextScale });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
@@ -514,42 +533,43 @@ export function CanvasViewport({
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (eyedropperActive || e.button !== 0) return;
-    e.currentTarget.focus({ preventScroll: true });
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setIsDraggingOffset(true);
-    dragOriginRef.current = {
-      clientX: e.clientX,
-      clientY: e.clientY,
-      startOffsetX: settings.offsetX,
-      startOffsetY: settings.offsetY,
-    };
+    const target = e.currentTarget;
+    const active = gestureRef.current;
+    if (active && (active.target !== target || active.pointerType !== e.pointerType)) {
+      return;
+    }
+    const gesture =
+      active?.gesture ?? new PreviewGesture(settings, target.getBoundingClientRect());
+    if (!gesture.start(e)) return;
+    target.setPointerCapture(e.pointerId);
+    if (!active) {
+      gestureRef.current = { target, pointerType: e.pointerType, gesture };
+      if (e.pointerType !== 'touch') target.focus({ preventScroll: true });
+      setIsDraggingOffset(true);
+    }
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const origin = dragOriginRef.current;
-    if (!origin) return;
-    const activeDisplayPx =
-      previewTheme === 'split' && !eyedropperActive ? splitDisplayPx : displayPx;
-    const scaleDiv = activeDisplayPx / 128;
-    let nextX = Math.round(
-      origin.startOffsetX + (e.clientX - origin.clientX) / scaleDiv,
-    );
-    let nextY = Math.round(
-      origin.startOffsetY + (e.clientY - origin.clientY) / scaleDiv,
-    );
-    // Magnetic snap to 0 within ±2px
-    if (Math.abs(nextX) <= 2) nextX = 0;
-    if (Math.abs(nextY) <= 2) nextY = 0;
-    onUpdateSettings({ offsetX: clampOffset(nextX), offsetY: clampOffset(nextY) });
+    const next = gestureRef.current?.gesture.move(e);
+    if (!next) return;
+    // A mouse drag can overlap with wheel zoom.
+    onUpdateSettings(e.pointerType === 'touch'
+      ? next
+      : { offsetX: next.offsetX, offsetY: next.offsetY });
   };
 
-  const handlePointerUp = () => {
-    dragOriginRef.current = null;
-    setIsDraggingOffset(false);
+  const handlePointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const active = gestureRef.current;
+    if (!active || active.target !== e.currentTarget) return;
+    active.gesture.end(e.pointerId);
+    if (!active.gesture.active) {
+      gestureRef.current = null;
+      setIsDraggingOffset(false);
+    }
   };
 
   const handlePositionKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.defaultPrevented || e.target !== e.currentTarget || dragOriginRef.current) return;
+    if (e.defaultPrevented || e.target !== e.currentTarget || gestureRef.current) return;
     const next = nudgePreview(settings, e.nativeEvent);
     if (!next) return;
     e.preventDefault();
@@ -561,14 +581,16 @@ export function CanvasViewport({
   const positionControls = (label: string) => {
     if (eyedropperActive) return {};
     return {
+      ref: bindPreview,
       tabIndex: 0,
       role: 'group',
       'aria-label': `${label}。位置 X ${settings.offsetX} Y ${settings.offsetY}。矢印キーで1px、Shift＋矢印キーで10px移動`,
       onKeyDown: handlePositionKeyDown,
       onPointerDown: handlePointerDown,
       onPointerMove: handlePointerMove,
-      onPointerUp: handlePointerUp,
-      onLostPointerCapture: handlePointerUp,
+      onPointerUp: handlePointerEnd,
+      onPointerCancel: handlePointerEnd,
+      onLostPointerCapture: handlePointerEnd,
       onDoubleClick: () => onUpdateSettings({ offsetX: 0, offsetY: 0 }),
     };
   };
@@ -916,12 +938,12 @@ export function CanvasViewport({
           </div>
         ) : (
           <div
-            className={`position-preview relative select-none border border-[#2E323C] ${stageBgClass} ${
+            className={`relative select-none border border-[#2E323C] ${stageBgClass} ${
               eyedropperActive
                 ? 'cursor-crosshair'
                 : isDraggingOffset
-                  ? 'cursor-grabbing'
-                  : 'cursor-grab'
+                  ? 'position-preview cursor-grabbing'
+                  : 'position-preview cursor-grab'
             }`}
             style={{ width: displayPx, height: displayPx }}
             {...positionControls('メインプレビュー')}
@@ -952,7 +974,7 @@ export function CanvasViewport({
         )}
 
         {/* Canvas HUD */}
-        <div className="mt-3 flex w-full max-w-xl flex-wrap items-center justify-between gap-x-2 gap-y-1 font-mono text-[10px] text-[#9CA3AF]">
+        <div className="mt-3 flex w-full max-w-xl flex-col items-center justify-between gap-x-2 gap-y-1 font-mono text-[10px] text-[#9CA3AF] sm:flex-row sm:flex-wrap">
           <span className="tabular-nums">
             128×128 PX · SCALE {Math.round(settings.scale * 100)}% · X:{settings.offsetX}{' '}
             Y:{settings.offsetY}
@@ -962,13 +984,16 @@ export function CanvasViewport({
               ? 'クリックで背景色を抽出'
               : 'ドラッグで移動 / 矢印 1px・Shift＋矢印 10px / ⌘＋ホイールで拡縮 / ダブルクリックで中央'}
           </span>
+          {!eyedropperActive && (
+            <span className="sm:hidden">1本指で移動 / 2本指で拡大縮小</span>
+          )}
         </div>
         </div>
       </div>
 
       {/* Dual-Theme Actual Slack Size Verification Strip */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#26292E] bg-[#111316] px-3 py-2">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           {/* Slack Dark Swatches */}
           <div className="flex items-center gap-2 border border-[#26292E] bg-[#1A1D21] px-2.5 py-1.5">
             <span className="font-mono text-[10px] font-semibold tracking-wider text-[#9CA3AF] uppercase">

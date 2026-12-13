@@ -234,7 +234,7 @@ export function TopBar({
             {sampleMenuOpen && (
               <div
                 role="menu"
-                className="absolute top-full left-0 z-40 mt-1 w-48 rounded-[2px] border border-[#2D313A] bg-[#171A1F] p-1 shadow-xl"
+                className="absolute top-full right-0 z-40 mt-1 w-48 rounded-[2px] border border-[#2D313A] bg-[#171A1F] p-1 shadow-xl sm:right-auto sm:left-0"
               >
                 {SAMPLE_PRESETS.map((preset) => (
                   <button
@@ -377,9 +377,9 @@ export function TopBar({
           </div>
 
           {/* Group 4 (Row 2 right on <xl, right-center on xl+): Emoji Name & Size Telemetry */}
-          <div className="order-5 flex shrink-0 items-center gap-2 xl:order-3">
+          <div className="order-5 flex min-w-0 items-center gap-2 xl:order-3">
             <div
-              className={`hidden h-7 items-center rounded-[2px] border bg-[#0D0E10] px-2 font-mono text-[11px] sm:inline-flex ${
+              className={`hidden h-7 min-w-0 items-center rounded-[2px] border bg-[#0D0E10] px-2 font-mono text-[11px] focus-within:ring-2 focus-within:ring-[#60A5FA] sm:inline-flex ${
                 isCustomEmojiName ? 'border-[#3B82F6]/70' : 'border-[#2A2E37]'
               }`}
             >
@@ -395,7 +395,7 @@ export function TopBar({
                     onResetEmojiName();
                   }
                 }}
-                className="w-40 bg-transparent px-1 font-mono text-[11px] font-medium text-[#F3F4F6] placeholder-[#4B5563] focus:outline-none md:w-48 xl:w-44 2xl:w-56"
+                className="w-40 min-w-0 bg-transparent px-1 font-mono text-[11px] font-medium text-[#F3F4F6] placeholder-[#4B5563] focus:outline-none md:w-48 xl:w-44 2xl:w-56"
               />
               <span className="text-[#9CA3AF]">:</span>
               {isCustomEmojiName && (

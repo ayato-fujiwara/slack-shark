@@ -35,6 +35,12 @@
   }
 }
 
+.position-preview {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
 .checker-dark {
   background-color: #16181d;
   background-image:
