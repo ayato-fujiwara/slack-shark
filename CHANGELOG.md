@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/ayato-fujiwara/slack-shark/compare/v0.3.0...v0.4.0) (2026-12-13)
+
+
+### Features
+
+* animate the shark logo on hover or tap without triggering editor actions ([70ef73a](https://github.com/ayato-fujiwara/slack-shark/commit/70ef73a5c4704a41c66432ff283480264553c522))
+
+
+### Bug Fixes
+
+* play the first logo animation even when the shark image is still loading ([d57f836](https://github.com/ayato-fujiwara/slack-shark/commit/d57f8368e53de091c1d728020bf6de9a594de916))
+
 ## [0.3.0](https://github.com/ayato-fujiwara/slack-shark/compare/v0.2.0...v0.3.0) (2026-12-13)
 
 
