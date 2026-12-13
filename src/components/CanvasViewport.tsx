@@ -398,10 +398,10 @@ export function CanvasViewport({
             </div>
 
             <div className="text-sm font-semibold text-[#F3F4F6]">
-              画像ファイルをドロップ または ⌘V で貼り付け
+              画像・プロジェクトをドロップ または ⌘V で貼り付け
             </div>
             <div className="mt-2 font-mono text-[10px] tracking-[0.06em] text-[#9CA3AF]">
-              AI · PSD · PNG · JPG · HEIC · GIF · SVG · WEBP · PDF
+              AI · PSD · PNG · JPG · HEIC · GIF · SVG · WEBP · PDF · .slackshark
             </div>
 
             <div className="mt-6 flex flex-col items-center gap-3">

@@ -44,6 +44,11 @@ export interface LoadedMedia {
   dispose?: () => void;
 }
 
+/** The original bytes are needed to reopen layers, pages and GIF frames. */
+export interface StudioMedia extends LoadedMedia {
+  sourceFile: File;
+}
+
 export type AnimationId =
   | 'static'
   | 'spin'

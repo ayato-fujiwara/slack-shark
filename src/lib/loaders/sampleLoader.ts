@@ -1,4 +1,4 @@
-import type { LoadedMedia } from '../../types/emoji';
+import type { StudioMedia } from '../../types/emoji';
 import { loadAiOrPdf } from './aiPdfLoader';
 import { loadRasterOrSvg } from './rasterLoader';
 
@@ -40,7 +40,7 @@ export const SAMPLE_PRESETS: readonly SamplePresetMeta[] = [
 
 export async function loadSamplePreset(
   id: SampleId = 'shark-vector',
-): Promise<LoadedMedia> {
+): Promise<StudioMedia> {
   if (id === 'shark-photo') {
     const res = await fetch(getSampleUrl('shark-photo.jpg'));
     if (!res.ok) {
@@ -50,7 +50,8 @@ export async function loadSamplePreset(
     const file = new File([blob], 'shark-photo.jpg', {
       type: blob.type || 'image/jpeg',
     });
-    return loadRasterOrSvg(file, 'shark-photo.jpg', 'shark_photo', 'jpg');
+    const media = await loadRasterOrSvg(file, file.name, 'shark_photo', 'jpg');
+    return { ...media, sourceFile: file };
   }
 
   const res = await fetch(getSampleUrl('shark-vector.ai'));
@@ -58,14 +59,15 @@ export async function loadSamplePreset(
     throw new Error(`サンプル .ai の読み込みに失敗しました (${res.status})`);
   }
   const buf = await res.arrayBuffer();
-  return loadAiOrPdf(
+  const media = await loadAiOrPdf(
     new Uint8Array(buf),
     'shark-vector.ai',
     'shark',
     'ai',
   );
+  return { ...media, sourceFile: new File([buf], media.fileName, { type: 'application/pdf' }) };
 }
 
-export async function loadSampleSharkAi(): Promise<LoadedMedia> {
+export async function loadSampleSharkAi(): Promise<StudioMedia> {
   return loadSamplePreset('shark-vector');
 }
