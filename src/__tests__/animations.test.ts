@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { ANIMATION_PRESETS } from '../lib/animations/registry';
-import { computeAnimationFrameState } from '../lib/animations/renderer';
-import { prepareOriginalTile } from '../lib/animations/thumbnailPreview';
+import {
+  computeUnionAlphaBBox,
+  measureVectorRenderResult,
+  type PreparedSource,
+} from '../lib/processing/preprocess';
+import { computeAnimationFrameState, resolveRenderSource } from '../lib/animations/renderer';
 import { computeMinEnclosingCircle, extractBoundaryPoints } from '../lib/processing/geometry';
-import { computeUnionAlphaBBox } from '../lib/processing/preprocess';
+import { prepareOriginalTile } from '../lib/animations/thumbnailPreview';
+import { ANIMATION_PRESETS } from '../lib/animations/registry';
 
 describe('original GIF motion tile', () => {
   const canvas = () => ({ width: 128, height: 128 }) as HTMLCanvasElement;
@@ -180,5 +184,56 @@ describe('animation math & rotation direction', () => {
     expect(union.height).toBe(32);
     expect(union.cx).toBe(64);
     expect(union.cy).toBe(64);
+  });
+
+  it('recomputes bbox and enclosing circle from high-res vector renders so rotated corners stay inside', async () => {
+    const size = 1024;
+    const rgba = new Uint8ClampedArray(size * size * 4);
+    for (let y = 102; y < 922; y++) {
+      for (let x = 102; x < 922; x++) {
+        rgba[(y * size + x) * 4 + 3] = 255;
+      }
+    }
+    const fakeHiCanvas = {
+      width: size,
+      height: size,
+      getContext: () => ({
+        getImageData: () => ({ data: rgba }),
+      }),
+    } as unknown as HTMLCanvasElement;
+    const coarseSource: PreparedSource = {
+      canvas: { width: 8, height: 8 } as unknown as HTMLCanvasElement,
+      bbox: { minX: 0, minY: 0, maxX: 7, maxY: 7, width: 8, height: 8, cx: 4, cy: 4, isEmpty: false },
+      mec: { cx: 4, cy: 4, radius: Math.hypot(3.5, 3.5) },
+      renderVector: async () =>
+        measureVectorRenderResult(fakeHiCanvas, true, {
+          fallbackBBox: { minX: 0, minY: 0, maxX: 7, maxY: 7, width: 8, height: 8, cx: 4, cy: 4, isEmpty: false },
+          fallbackMec: { cx: 4, cy: 4, radius: Math.hypot(3.5, 3.5) },
+          trimShiftX: 1,
+          trimShiftY: 1,
+          scale: 102.4,
+        }),
+    };
+
+    const resolved = await resolveRenderSource(coarseSource, 1024);
+    expect(resolved.rasterScale).toBeUndefined();
+    expect(resolved.bbox).toMatchObject({ minX: 102, maxX: 921, width: 820, height: 820, cx: 512, cy: 512 });
+    expect(resolved.mec.radius).toBeGreaterThan(Math.hypot(410, 410));
+
+    // At 45deg under spin (paddingPx = 4), rotated corners must stay strictly inside (3.5, 124.5).
+    const availHalf = 64 - 4;
+    const scale = availHalf / resolved.mec.radius;
+    const cornerRadius = Math.hypot(410, 410) * scale;
+    expect(64 - cornerRadius).toBeGreaterThan(3.5);
+    expect(64 + cornerRadius).toBeLessThan(124.5);
+
+    const untrimmed = measureVectorRenderResult(fakeHiCanvas, false, {
+      fallbackBBox: coarseSource.bbox,
+      fallbackMec: coarseSource.mec,
+      trimShiftX: 0,
+      trimShiftY: 0,
+      scale: 128,
+    });
+    expect(untrimmed.bbox).toMatchObject({ minX: 0, maxX: 1023, width: 1024, height: 1024, cx: 512, cy: 512 });
   });
 });

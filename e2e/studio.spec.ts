@@ -101,6 +101,13 @@ test('手動トリミングと透明余白の除去を重ねても、SVG原本�
   const pixels = new Uint8Array(128 * 128 * 4);
   gif.decodeAndBlitFrameRGBA(0, pixels);
   expect(readBands(pixels.subarray(64 * 128 * 4, 65 * 128 * 4))).toBe(expected);
+  const rotatedFrame = new Uint8Array(128 * 128 * 4);
+  for (let i = 0; i < gif.numFrames(); i++) {
+    rotatedFrame.fill(0);
+    gif.decodeAndBlitFrameRGBA(i, rotatedFrame);
+    expect(countBorderClipPixels(rotatedFrame, 128, 128), `bars #${i}`).toBe(0);
+  }
+  await expect(page.getByText('見切れなし')).toBeVisible();
 
   await button(page, '静止画').click();
   await button(page, '出力GIF').click();

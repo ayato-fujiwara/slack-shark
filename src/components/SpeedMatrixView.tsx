@@ -80,7 +80,32 @@ export function SpeedMatrixView({
       ? 'spin'
       : settings.animation;
   const meta = getAnimationMeta(targetAnim);
-  const sprite = useMemo(() => prepareThumbnailSprite(prepared, 128), [prepared]);
+  const [hiResDetail, setHiResDetail] = useState<{
+    base: PreparedSource;
+    sprite: ReturnType<typeof prepareThumbnailSprite>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!prepared.renderVector || Math.max(prepared.canvas.width, prepared.canvas.height) >= 128) {
+      setHiResDetail(null);
+      return;
+    }
+    let cancelled = false;
+    void prepared
+      .renderVector(1024)
+      .then((res) => {
+        if (!cancelled) {
+          setHiResDetail({ base: prepared, sprite: prepareThumbnailSprite(res, 128) });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [prepared]);
+
+  const baseSprite = useMemo(() => prepareThumbnailSprite(prepared, 128), [prepared]);
+  const sprite = hiResDetail?.base === prepared ? hiResDetail.sprite : baseSprite;
 
   useEffect(() => {
     let rafId = 0;

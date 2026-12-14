@@ -422,9 +422,7 @@ export async function resolveRenderSource(
   size: 0 | VectorRasterSize,
 ): Promise<RenderSource> {
   if (!size || !source.renderVector) return source;
-  const canvas = await source.renderVector(size);
-  const rasterScale = size / Math.max(source.canvas.width, source.canvas.height);
-  return { canvas, rasterScale, bbox: source.bbox, mec: source.mec };
+  return source.renderVector(size);
 }
 
 /**

@@ -140,3 +140,34 @@ test('タッチ操作をメインとSplitの画像内だけで処理する', asy
   await checkGestureHandling(page.getByRole('group', { name: /^ライト背景のプレビュー/ }), true);
   expect(await page.pageErrors()).toEqual([]);
 });
+
+test('折りたたみヘッダーで容量超過になっても左右のボタンと重ならない', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'スキップして始める' }).tap();
+  const header = page.locator('header');
+  await header.getByRole('button', { name: 'サンプル' }).tap();
+  await page.getByRole('menuitem', { name: /写真 \(\.jpg\)/ }).tap();
+  await page.getByRole('button', { name: '全体を使う' }).tap();
+  await page.getByLabel('周期 (秒) 数値入力').fill('3');
+  await page.getByLabel('スケール 数値入力').fill('165');
+  await page.getByRole('button', { name: /GIFエンコード設定/ }).tap();
+  await page.getByRole('checkbox', { name: '128KB未満に自動最適化' }).uncheck();
+  const save = header.getByRole('button', { name: 'GIF保存' });
+  await expect(save).toBeDisabled();
+  await page.evaluate(() => window.scrollTo(0, 220));
+  await expect(header).toHaveAttribute('data-compact', 'true');
+
+  const open = header.getByRole('button', { name: '開く…', exact: true });
+  const info = header.locator('.header-info');
+  for (const width of [320, 354, 355, 379, 380, 390]) {
+    await page.setViewportSize({ width, height: 664 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(overflow, `width=${width}`).toBe(false);
+    const openBox = (await open.boundingBox())!;
+    const infoBox = (await info.boundingBox())!;
+    const saveBox = (await save.boundingBox())!;
+    expect(openBox.x + openBox.width, `left overlap @${width}`).toBeLessThanOrEqual(infoBox.x);
+    expect(infoBox.x + infoBox.width, `right overlap @${width}`).toBeLessThanOrEqual(saveBox.x);
+  }
+  expect(await page.pageErrors()).toEqual([]);
+});

@@ -42,7 +42,32 @@ export function MotionPresetDock({
   );
   const canvasMapRef = useRef<Map<AnimationId, HTMLCanvasElement>>(new Map());
 
-  const sprite = useMemo(() => prepareThumbnailSprite(prepared, 112), [prepared]);
+  const [hiResDetail, setHiResDetail] = useState<{
+    base: PreparedSource;
+    sprite: ThumbnailSprite;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!prepared.renderVector || Math.max(prepared.canvas.width, prepared.canvas.height) >= 112) {
+      setHiResDetail(null);
+      return;
+    }
+    let cancelled = false;
+    void prepared
+      .renderVector(1024)
+      .then((res) => {
+        if (!cancelled) {
+          setHiResDetail({ base: prepared, sprite: prepareThumbnailSprite(res, 112) });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [prepared]);
+
+  const baseSprite = useMemo(() => prepareThumbnailSprite(prepared, 112), [prepared]);
+  const sprite = hiResDetail?.base === prepared ? hiResDetail.sprite : baseSprite;
 
   const originalAt = useMemo(
     () => prepareOriginalTile(media.frames, prepared.frames, settings.cropRect),

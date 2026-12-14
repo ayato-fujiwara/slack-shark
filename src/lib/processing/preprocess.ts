@@ -23,13 +23,89 @@ import {
 
 export type VectorRasterSize = 1024 | 2048;
 
+export interface VectorRenderResult {
+  canvas: HTMLCanvasElement;
+  bbox: AlphaBBox;
+  mec: EnclosingCircle;
+  rasterScale?: number;
+}
+
 export interface PreparedSource {
   canvas: HTMLCanvasElement;
   bbox: AlphaBBox;
   mec: EnclosingCircle;
-  renderVector?: (size: VectorRasterSize) => Promise<HTMLCanvasElement>;
+  renderVector?: (size: VectorRasterSize) => Promise<VectorRenderResult>;
   frames?: PreparedSource[];
   frameDelaysMs?: number[];
+}
+
+/**
+ * Re-measures bbox and minimum enclosing circle on a high-resolution vector
+ * render so small cropped vector subjects keep safe corner margins when rotated.
+ */
+export function measureVectorRenderResult(
+  canvas: HTMLCanvasElement,
+  autoTrim: boolean,
+  fallback: {
+    fallbackBBox: AlphaBBox;
+    fallbackMec: EnclosingCircle;
+    trimShiftX: number;
+    trimShiftY: number;
+    scale: number;
+  },
+): VectorRenderResult {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (ctx && canvas.width > 0 && canvas.height > 0) {
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let hiBBox = computeAlphaBBox(imgData.data, canvas.width, canvas.height, 8);
+    if (!hiBBox.isEmpty) {
+      if (!autoTrim) {
+        hiBBox = {
+          minX: 0,
+          minY: 0,
+          maxX: canvas.width - 1,
+          maxY: canvas.height - 1,
+          width: canvas.width,
+          height: canvas.height,
+          cx: canvas.width * 0.5,
+          cy: canvas.height * 0.5,
+          isEmpty: false,
+        };
+      }
+      const boundary = extractBoundaryPoints(imgData.data, canvas.width, canvas.height, 8);
+      const rawMec = computeMinEnclosingCircle(
+        boundary,
+        { x: hiBBox.cx, y: hiBBox.cy },
+        Math.max(hiBBox.width, hiBBox.height),
+      );
+      // Add Math.SQRT1_2 (pixel center to outer pixel corner) so rotated sharp corners stay enclosed.
+      const hiMec: EnclosingCircle = {
+        cx: rawMec.cx,
+        cy: rawMec.cy,
+        radius: rawMec.radius + Math.SQRT1_2,
+      };
+      return { canvas, bbox: hiBBox, mec: hiMec };
+    }
+  }
+  const { fallbackBBox, fallbackMec, trimShiftX, trimShiftY, scale } = fallback;
+  return {
+    canvas,
+    rasterScale: scale,
+    bbox: {
+      ...fallbackBBox,
+      minX: fallbackBBox.minX + trimShiftX,
+      minY: fallbackBBox.minY + trimShiftY,
+      maxX: fallbackBBox.maxX + trimShiftX,
+      maxY: fallbackBBox.maxY + trimShiftY,
+      cx: fallbackBBox.cx + trimShiftX,
+      cy: fallbackBBox.cy + trimShiftY,
+    },
+    mec: {
+      cx: fallbackMec.cx + trimShiftX,
+      cy: fallbackMec.cy + trimShiftY,
+      radius: fallbackMec.radius,
+    },
+  };
 }
 
 export type PreprocessSettings = Pick<
@@ -511,17 +587,35 @@ function prepareSingleCanvas(
     settings.bgRemoveMode !== 'none' || outlinePad > 0;
   if (renderPage && !bbox.isEmpty && !hasPixelEdits) {
     const crop = settings.cropRect && clampCropRect(settings.cropRect, media.width, media.height, 1);
-    const { width, height } = working;
-    const x = (crop?.x ?? 0) + trimOffsetX;
-    const y = (crop?.y ?? 0) + trimOffsetY;
+    const cropX = crop?.x ?? 0;
+    const cropY = crop?.y ?? 0;
+    const cropW = crop?.width ?? media.width;
+    const cropH = crop?.height ?? media.height;
+    const pad = settings.autoTrim ? 1 : 0;
+    const x0 = Math.max(cropX, cropX + trimOffsetX - pad);
+    const y0 = Math.max(cropY, cropY + trimOffsetY - pad);
+    const x1 = Math.min(cropX + cropW, cropX + trimOffsetX + working.width + pad);
+    const y1 = Math.min(cropY + cropH, cropY + trimOffsetY + working.height + pad);
+    const width = Math.max(1, x1 - x0);
+    const height = Math.max(1, y1 - y0);
+    const autoTrim = settings.autoTrim;
     // Share the in-flight render between Live, PNG and all GIF jobs for this crop.
-    const cache = new Map<VectorRasterSize, Promise<HTMLCanvasElement>>();
+    const cache = new Map<VectorRasterSize, Promise<VectorRenderResult>>();
     prepared.renderVector = size => {
       const cached = cache.get(size);
       if (cached) return cached;
       const scale = size / Math.max(width, height);
-      const task = renderPage(currentPage, { x, y, width, height, scale })
-        .then(canvas => applyColorAdjustmentsCanvas(canvas, settings))
+      const task = renderPage(currentPage, { x: x0, y: y0, width, height, scale })
+        .then(rawCanvas => {
+          const adjusted = applyColorAdjustmentsCanvas(rawCanvas, settings);
+          return measureVectorRenderResult(adjusted, autoTrim, {
+            fallbackBBox: bbox,
+            fallbackMec: mec,
+            trimShiftX: cropX + trimOffsetX - x0,
+            trimShiftY: cropY + trimOffsetY - y0,
+            scale,
+          });
+        })
         .catch(error => {
           cache.delete(size);
           throw error;

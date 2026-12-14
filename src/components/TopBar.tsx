@@ -479,7 +479,13 @@ export function TopBar({
                 </button>
               </div>
 
-              <div className={`flex shrink-0 items-center gap-1.5 ${compact ? '' : 'sm:border-l sm:border-[#26292E] sm:pl-2'}`}>
+              <div
+                className={`flex items-center gap-1.5 ${
+                  compact
+                    ? 'min-w-0 max-w-full'
+                    : 'shrink-0 sm:border-l sm:border-[#26292E] sm:pl-2'
+                }`}
+              >
                 <span
                   className={`h-1.5 w-1.5 shrink-0 rounded-[1px] ${
                     cropEditMode || isEncoding
@@ -489,11 +495,11 @@ export function TopBar({
                         : 'bg-[#EF4444]'
                   }`}
                 />
-                <div className="flex flex-col gap-0.5">
+                <div className="flex min-w-0 flex-col gap-0.5">
                   <div
                     role="status"
                     title={problem ?? undefined}
-                    className="whitespace-nowrap font-mono text-[10px] leading-none tabular-nums text-[#D1D5DB]"
+                    className={`${compact ? 'truncate ' : ''}whitespace-nowrap font-mono text-[10px] leading-none tabular-nums text-[#D1D5DB]`}
                   >
                     {cropEditMode
                       ? 'トリミング中…'
@@ -504,12 +510,14 @@ export function TopBar({
                           : hasEmptyOutput
                             ? '出力が空'
                             : !underLimit && activeBytes
-                              ? `${activeKB} KB · 保存不可`
+                              ? compact
+                                ? `${activeKB}KB · 超過`
+                                : `${activeKB} KB · 保存不可`
                               : compact || isStatic || !gifResult
                                 ? `${activeKB} / 128 KB`
                                 : `${activeKB} / 128 KB · ${gifResult.frameCount}f`}
                   </div>
-                  <div className="h-[3px] w-16 bg-[#26292E]">
+                  <div className={compact ? 'h-[3px] w-full min-w-12 max-w-16 bg-[#26292E]' : 'h-[3px] w-16 bg-[#26292E]'}>
                     <div
                       className={`h-full transition-all duration-150 ${
                         underLimit

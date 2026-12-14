@@ -99,6 +99,8 @@
   .studio-header[data-compact="true"] .header-info {
     grid-area: info;
     justify-self: center;
+    max-width: 100%;
+    overflow: hidden;
   }
 
   .studio-header[data-compact="true"] .header-limit {
@@ -121,7 +123,11 @@
 
   @media (width >= 380px) {
     .header-views button { font-size: 12px; }
-    .header-info [role="status"] { font-size: 11px; }
+    .studio-header[data-compact="false"] .header-info [role="status"] { font-size: 11px; }
+  }
+
+  @media (width >= 420px) {
+    .studio-header[data-compact="true"] .header-info [role="status"] { font-size: 11px; }
   }
 
   @media (width < 380px) {
