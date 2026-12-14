@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.1](https://github.com/ayato-fujiwara/slack-shark/compare/v0.4.0...v0.4.1) (2026-12-14)
+
+[日本語で読む](https://github.com/ayato-fujiwara/slack-shark/blob/v0.4.1/CHANGELOG.ja.md#v041)
+
+### Bug Fixes
+
+* Recompute the bounding box and enclosing circle on high-resolution vector renders so small cropped SVG, PDF, and PDF-compatible Illustrator regions do not clip at the corners during rotation. ([f202186](https://github.com/ayato-fujiwara/slack-shark/commit/f202186ce0684885d3c2e6d65f70800e67054207))
+* Shorten and clamp the over-limit size status in the collapsed mobile header so it never overlaps adjacent buttons on 320px and 380px screens. ([f202186](https://github.com/ayato-fujiwara/slack-shark/commit/f202186ce0684885d3c2e6d65f70800e67054207))
+
 ## [0.4.0](https://github.com/ayato-fujiwara/slack-shark/compare/v0.3.0...v0.4.0) (2026-12-13)
 
 [日本語で読む](https://github.com/ayato-fujiwara/slack-shark/blob/v0.4.0/CHANGELOG.ja.md#v040)

@@ -2,6 +2,15 @@
 
 [GitHub Releases](https://github.com/ayato-fujiwara/slack-shark/releases) の変更点を日本語で紹介します。初版の内容は [CHANGELOG.md](CHANGELOG.md) に基づいています。
 
+## v0.4.1
+
+2026年12月14日 · [英語の原文を読む](https://github.com/ayato-fujiwara/slack-shark/releases/tag/v0.4.1)
+
+### 不具合の修正
+
+- SVG、PDF、PDF互換のAIファイルで小さな範囲を切り抜いて回転させたときに、四隅が見切れないようにしました。
+- スマホの狭い画面でスクロールしてヘッダーが折りたたまれたときも、容量超過の表示が左右のボタンと重ならないようにしました。
+
 ## v0.4.0
 
 2026年12月13日 · [英語の原文を読む](https://github.com/ayato-fujiwara/slack-shark/releases/tag/v0.4.0)
