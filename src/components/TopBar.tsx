@@ -1,19 +1,19 @@
+import { EmojiNameField } from './EmojiNameField';
 import {
-  Check,
+  ArrowLeft,
   ChevronDown,
-  Copy,
   Download,
+  Ellipsis,
   FolderOpen,
   HelpCircle,
-  Package,
-  RotateCcw,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useDismiss } from '../hooks/useDismiss';
+import { usePngCopy } from './PngCopyButton';
 import type { ProjectControls } from '../hooks/useProjectRecovery';
 import { ProjectMenu } from './ProjectControls';
 import { ReleaseNotes } from './ReleaseNotes';
 import { SharkLogo } from './SharkLogo';
-import { normalizeSlackShortcode } from '../lib/animations/registry';
 import {
   SAMPLE_PRESETS,
   SAMPLE_SHARK_THUMB_URL,
@@ -70,6 +70,36 @@ function useMobileHeader() {
   return { headerRef, compact, setCompact, reservedSpace };
 }
 
+function moveInMenu(e: ReactKeyboardEvent<HTMLDivElement>) {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault();
+  const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
+  const next = items.indexOf(document.activeElement as HTMLButtonElement) + (e.key === 'ArrowDown' ? 1 : -1);
+  items[(next + items.length) % items.length]?.focus();
+}
+
+function SaveItem({ title, note, disabled, autoFocus, onSelect }: {
+  title: string;
+  note: string;
+  disabled?: boolean;
+  autoFocus?: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      autoFocus={autoFocus}
+      disabled={disabled}
+      onClick={onSelect}
+      className="block w-full rounded-xs px-2 py-1.5 text-left transition hover:bg-hover focus-visible:bg-hover disabled:opacity-40"
+    >
+      <span className="block text-xs font-semibold text-ink">{title}</span>
+      <span className="block text-xs leading-snug text-ink-muted">{note}</span>
+    </button>
+  );
+}
+
 interface TopBarProps {
   recovery: ProjectControls;
   onPickProject: () => void;
@@ -82,7 +112,11 @@ interface TopBarProps {
   isSourceEmpty?: boolean;
   encodeError?: string | null;
   zipProgress?: { current: number; total: number } | null;
-  onChangeTab: (tab: StudioTab) => void;
+  copyDisabled: boolean;
+  onBackToEditor: () => void;
+  onOpenSpeedCompare: () => void;
+  onOpenPack: () => void;
+  onOpenTiles: () => void;
   onPickNewFile: () => void;
   onLoadSample: (id: SampleId) => void;
   onOpenHelp: () => void;
@@ -95,7 +129,7 @@ interface TopBarProps {
   isExportingZip: boolean;
   onDownloadPrimary: () => void;
   onDownloadPng: () => void;
-  onDownloadZipPack: () => void;
+  onDownloadStarterZip: () => void;
 }
 
 export function TopBar({
@@ -110,7 +144,11 @@ export function TopBar({
   isSourceEmpty = false,
   encodeError = null,
   zipProgress = null,
-  onChangeTab,
+  copyDisabled,
+  onBackToEditor,
+  onOpenSpeedCompare,
+  onOpenPack,
+  onOpenTiles,
   onPickNewFile,
   onLoadSample,
   onOpenHelp,
@@ -123,21 +161,28 @@ export function TopBar({
   isExportingZip,
   onDownloadPrimary,
   onDownloadPng,
-  onDownloadZipPack,
+  onDownloadStarterZip,
 }: TopBarProps) {
   const { headerRef, compact, setCompact, reservedSpace } = useMobileHeader();
-  const [copiedName, setCopiedName] = useState(false);
   const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
   const sampleMenuRef = useRef<HTMLDivElement | null>(null);
-
+  const [saveMenuOpen, setSaveMenuOpen] = useState(false);
+  const saveMenuRef = useRef<HTMLDivElement | null>(null);
+  const closeSaveMenu = useCallback(() => setSaveMenuOpen(false), []);
+  // A double-click on a menu item must not reach the controls underneath once the menu is gone.
+  const [clickGuard, setClickGuard] = useState(false);
   useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
+    if (!clickGuard) return;
+    const timer = window.setTimeout(() => setClickGuard(false), 400);
+    return () => window.clearTimeout(timer);
+  }, [clickGuard]);
+  const pick = (action: () => void) => () => {
+    setSaveMenuOpen(false);
+    setClickGuard(true);
+    action();
+  };
+  useDismiss(saveMenuRef, saveMenuOpen, closeSaveMenu);
+  const pngCopy = usePngCopy(pngResult, copyDisabled);
 
   useEffect(() => {
     if (!sampleMenuOpen) return;
@@ -186,68 +231,34 @@ export function TopBar({
         ? 'エンコードエラーを解消してから保存してください'
         : undefined;
 
-  const handleCopyShortcode = async () => {
-    const code = normalizeSlackShortcode(settings.emojiName || autoEmojiName);
-    let ok = false;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(code);
-        ok = true;
-      }
-    } catch {
-      /* fallback below */
-    }
-    if (!ok) {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = code;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        ok = document.execCommand('copy');
-        document.body.removeChild(ta);
-      } catch {
-        ok = false;
-      }
-    }
-    if (ok) {
-      setCopiedName(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => setCopiedName(false), 1800);
-    }
-  };
-
   return (
     <header
       ref={headerRef}
       data-compact={compact}
       style={compact ? { height: COMPACT_HEIGHT, marginBottom: reservedSpace } : undefined}
-      className="studio-header flex shrink-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-[#26292E] bg-[#141619] px-3 py-1.5 xl:h-11 xl:flex-nowrap xl:py-0"
+      className="studio-header flex shrink-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-line bg-panel px-3 py-1.5 xl:h-11 xl:flex-nowrap xl:py-0"
     >
       {/* Group 1: Brand & File Controls */}
       <div className="order-1 contents shrink-0 items-center gap-2 md:flex">
         <div className="header-brand flex shrink-0 items-center gap-1.5">
           <SharkLogo />
-          <span hidden={compact} className="hidden whitespace-nowrap text-[11px] font-bold tracking-[0.08em] text-[#F3F4F6] uppercase sm:inline">
+          <span hidden={compact} className="hidden whitespace-nowrap text-xs font-bold tracking-[0.08em] text-ink uppercase sm:inline">
             Slack Shark
           </span>
           {!compact && <ReleaseNotes />}
         </div>
 
-        <div className="hidden h-4 w-px shrink-0 bg-[#26292E] md:block" />
+        <div className="hidden h-4 w-px shrink-0 bg-line md:block" />
 
         <div className="header-files flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={onPickNewFile}
-            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[11px] font-medium text-[#E5E7EB] transition hover:border-[#414754] hover:bg-[#23272E]"
+            aria-label="開く…"
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-xs border border-edge bg-raised px-2 text-xs font-medium text-ink transition hover:border-edge-strong hover:bg-hover"
           >
-            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF]" />
-            開く…
+            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+            <span className="header-open-label">開く…</span>
           </button>
           {!compact && <ProjectMenu recovery={recovery} hasMedia={!!media} onOpen={onPickProject} />}
           <div ref={sampleMenuRef} hidden={compact} className="shrink-0 md:relative">
@@ -256,7 +267,7 @@ export function TopBar({
               onClick={() => setSampleMenuOpen((v) => !v)}
               aria-expanded={sampleMenuOpen}
               aria-haspopup="menu"
-              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[11px] font-medium text-[#D1D5DB] transition hover:border-[#414754] hover:bg-[#23272E]"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-xs border border-edge bg-raised px-2 text-xs font-medium text-ink-soft transition hover:border-edge-strong hover:bg-hover"
             >
               <img
                 src={SAMPLE_SHARK_THUMB_URL}
@@ -264,13 +275,13 @@ export function TopBar({
                 className="h-4 w-4 shrink-0 object-contain max-[390px]:hidden"
               />
               <span>サンプル</span>
-              <ChevronDown className="h-3 w-3 shrink-0 text-[#9CA3AF]" />
+              <ChevronDown className="h-3 w-3 shrink-0 text-ink-muted" />
             </button>
 
             {sampleMenuOpen && (
               <div
                 role="menu"
-                className="absolute top-full right-0 z-40 mt-1 w-48 rounded-[2px] border border-[#2D313A] bg-[#171A1F] p-1 shadow-xl md:right-auto md:left-0"
+                className="absolute top-full right-0 z-40 mt-1 w-48 rounded-xs border border-edge bg-panel p-1 shadow-xl md:right-auto md:left-0"
               >
                 {SAMPLE_PRESETS.map((preset) => (
                   <button
@@ -281,13 +292,13 @@ export function TopBar({
                       setSampleMenuOpen(false);
                       onLoadSample(preset.id);
                     }}
-                    className="flex w-full items-center gap-2 rounded-[2px] px-2 py-1.5 text-left transition hover:bg-[#23272E]"
+                    className="flex w-full items-center gap-2 rounded-xs px-2 py-1.5 text-left transition hover:bg-hover"
                   >
                     <div
-                      className={`h-7 w-7 shrink-0 border border-[#26292E] ${
+                      className={`h-7 w-7 shrink-0 border border-line ${
                         preset.isTransparent
                           ? 'checker-dark flex items-center justify-center p-0.5'
-                          : 'overflow-hidden bg-[#0D0E10]'
+                          : 'overflow-hidden bg-canvas'
                       }`}
                     >
                       <img
@@ -299,10 +310,10 @@ export function TopBar({
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[11px] font-semibold text-[#F3F4F6]">
+                      <div className="truncate text-xs font-semibold text-ink">
                         {preset.title}
                       </div>
-                      <div className="truncate font-mono text-[9.5px] text-[#9CA3AF]">
+                      <div className="truncate font-mono text-xs text-ink-muted">
                         {preset.subtitle}
                       </div>
                     </div>
@@ -318,19 +329,19 @@ export function TopBar({
             data-tour-trigger="true"
             title="チュートリアルを表示"
             aria-label="チュートリアルを表示"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] border border-[#2D313A] bg-[#1C1F24] text-[#9CA3AF] transition hover:border-[#414754] hover:bg-[#23272E] hover:text-white"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xs border border-edge bg-raised text-ink-muted transition hover:border-edge-strong hover:bg-hover hover:text-white"
           >
             <HelpCircle className="h-3.5 w-3.5" />
           </button>
         </div>
 
         {media && (
-          <div className="hidden min-w-0 items-center gap-2 font-mono text-[11px] text-[#9CA3AF] min-[1600px]:flex">
-            <span className="h-3.5 w-px bg-[#26292E]" />
-            <span className="max-w-[160px] truncate text-[#D1D5DB]">
+          <div className="hidden min-w-0 items-center gap-2 font-mono text-xs text-ink-muted min-[1600px]:flex">
+            <span className="h-3.5 w-px bg-line" />
+            <span className="max-w-[160px] truncate text-ink-soft">
               {media.fileName}
             </span>
-            <span className="whitespace-nowrap tabular-nums text-[#9CA3AF]">
+            <span className="whitespace-nowrap tabular-nums text-ink-muted">
               {settings.cropRect
                 ? `${settings.cropRect.width}×${settings.cropRect.height} (元 ${media.width}×${media.height})`
                 : `${media.width}×${media.height}`}{' '}
@@ -345,161 +356,41 @@ export function TopBar({
         aria-expanded={!compact}
         aria-label={compact ? 'ヘッダーを展開' : 'ヘッダーを折りたたむ'}
         onClick={() => setCompact(value => !value)}
-        className="header-toggle inline-flex size-8 items-center justify-center rounded-[2px] border border-[#2D313A] bg-[#1C1F24] text-[#D1D5DB] hover:bg-[#23272E] md:hidden"
+        className="header-toggle inline-flex size-8 items-center justify-center rounded-xs border border-edge bg-raised text-ink-soft hover:bg-hover md:hidden"
       >
         <ChevronDown className={`size-4 ${compact ? '' : 'rotate-180'}`} />
       </button>
 
       {media ? (
         <>
-          {/* Primary export actions */}
-          <div
-            data-tour="export-actions"
-            className="header-exports order-2 flex shrink-0 items-center gap-1 xl:order-4"
-          >
-            {!compact && !isStatic && (
-              <button
-                type="button"
-                onClick={onDownloadPng}
-                disabled={exportBlocked || !canSavePng}
-                title={blockedTitle ?? '静止画PNGとして保存'}
-                className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[11px] font-medium text-[#D1D5DB] transition hover:border-[#414754] hover:bg-[#23272E] disabled:opacity-40"
-              >
-                PNG
-              </button>
-            )}
-            <button
-              type="button"
-              hidden={compact}
-              onClick={onDownloadZipPack}
-              aria-busy={Boolean(zipProgress)}
-              disabled={exportBlocked || !canSavePng}
-              title={blockedTitle ?? '静止画＋定番6種のGIFをZIPで一括保存'}
-              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[11px] font-medium text-[#D1D5DB] transition hover:border-[#414754] hover:bg-[#23272E] disabled:opacity-40"
-            >
-              <Package className="h-3 w-3 shrink-0 text-[#9CA3AF]" />
-              {zipProgress
-                ? `ZIP ${zipProgress.current}/${zipProgress.total}…`
-                : isExportingZip
-                  ? 'ZIP…'
-                  : 'ZIP'}
-            </button>
-            <button
-              type="button"
-              onClick={onDownloadPrimary}
-              disabled={exportBlocked || !underLimit}
-              title={blockedTitle ?? problem ?? undefined}
-              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] bg-[#2563EB] px-2.5 text-[11px] font-semibold text-white transition hover:bg-[#3B82F6] disabled:opacity-40"
-            >
-              <Download className="h-3.5 w-3.5 shrink-0" />
-              {isStatic ? 'PNG保存' : 'GIF保存'}
-            </button>
-          </div>
-
-          {/* Tablet divider */}
-          <div className="order-3 hidden h-px w-full bg-[#22252B] md:block xl:hidden" />
-
           <div className="header-navigation contents">
-            {/* View switcher */}
-            <div className="header-views order-4 flex shrink-0 items-center rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5 xl:order-2 xl:mx-auto" hidden={compact}>
-              <button
-                type="button"
-                onClick={() => onChangeTab('editor')}
-                className={`h-6 whitespace-nowrap rounded-[2px] px-2.5 text-[11px] font-semibold transition ${
-                  activeTab === 'editor'
-                    ? 'bg-[#23272F] text-[#F9FAFB]'
-                    : 'text-[#9CA3AF] hover:text-[#E5E7EB]'
-                }`}
-              >
-                エディタ
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeTab('speed-compare')}
-                className={`h-6 whitespace-nowrap rounded-[2px] px-2.5 text-[11px] font-semibold transition ${
-                  activeTab === 'speed-compare'
-                    ? 'bg-[#23272F] text-[#F9FAFB]'
-                    : 'text-[#9CA3AF] hover:text-[#E5E7EB]'
-                }`}
-              >
-                速度比較 (6段階)
-              </button>
-            </div>
-
-            {/* Emoji name and output size */}
-            <div className="header-info order-5 flex min-w-0 items-center gap-2 xl:order-3">
-              <div
-                hidden={compact}
-                className={`hidden h-7 min-w-0 items-center rounded-[2px] border bg-[#0D0E10] px-2 font-mono text-[11px] focus-within:ring-2 focus-within:ring-[#60A5FA] sm:inline-flex ${
-                  isCustomEmojiName ? 'border-[#3B82F6]/70' : 'border-[#2A2E37]'
-                }`}
-              >
-                <span className="text-[#9CA3AF]">:</span>
-                <input
-                  type="text"
-                  aria-label="Slack絵文字名"
-                  value={settings.emojiName}
-                  placeholder={autoEmojiName}
-                  onChange={(e) => onChangeEmojiName(e.target.value)}
-                  onBlur={() => {
-                    if (!settings.emojiName.trim()) {
-                      onResetEmojiName();
-                    }
-                  }}
-                  className="w-40 min-w-0 bg-transparent px-1 font-mono text-[11px] font-medium text-[#F3F4F6] placeholder-[#4B5563] focus:outline-none md:w-48 xl:w-44 2xl:w-56"
-                />
-                <span className="text-[#9CA3AF]">:</span>
-                {isCustomEmojiName && (
-                  <button
-                    type="button"
-                    onClick={onResetEmojiName}
-                    title={`パラメータ連動の自動命名に戻す (:${autoEmojiName}:)`}
-                    aria-label="自動命名に戻す"
-                    className="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-[2px] text-[#60A5FA] transition hover:bg-[#1E2532] hover:text-white"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleCopyShortcode}
-                  title="Slack登録用の絵文字名をコピー（:なし）"
-                  aria-label="絵文字名をコピー"
-                  className={`ml-1 inline-flex h-4 w-4 items-center justify-center rounded-[2px] transition ${
-                    copiedName
-                      ? 'text-[#10B981]'
-                      : 'text-[#9CA3AF] hover:bg-[#1E2532] hover:text-white'
-                  }`}
-                >
-                  {copiedName ? (
-                    <Check className="h-3 w-3" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                </button>
-              </div>
+            {/* Emoji name and output size. First in the DOM so Tab follows the wide layout: name, size, save. */}
+            <div className="header-info order-5 flex min-w-0 items-center gap-2 xl:order-3 xl:ml-auto">
+              {!compact && <EmojiNameField settings={settings} autoName={autoEmojiName} custom={isCustomEmojiName}
+                previousNames={recovery.recent.map(entry => entry.name)}
+                onChange={onChangeEmojiName} onReset={onResetEmojiName} />}
 
               <div
                 className={`flex items-center gap-1.5 ${
                   compact
                     ? 'min-w-0 max-w-full'
-                    : 'shrink-0 sm:border-l sm:border-[#26292E] sm:pl-2'
+                    : 'shrink-0 sm:border-l sm:border-line sm:pl-2'
                 }`}
               >
                 <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-[1px] ${
+                  className={`h-1.5 w-1.5 shrink-0 rounded-xs ${
                     cropEditMode || isEncoding
-                      ? 'bg-[#3B82F6]'
+                      ? 'bg-primary-bright'
                       : underLimit
-                        ? 'bg-[#10B981]'
-                        : 'bg-[#EF4444]'
+                        ? 'bg-success'
+                        : 'bg-danger'
                   }`}
                 />
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <div
                     role="status"
                     title={problem ?? undefined}
-                    className={`${compact ? 'truncate ' : ''}whitespace-nowrap font-mono text-[10px] leading-none tabular-nums text-[#D1D5DB]`}
+                    className={`${compact ? 'truncate ' : ''}whitespace-nowrap font-mono text-xs leading-none tabular-nums text-ink-soft`}
                   >
                     {cropEditMode
                       ? 'トリミング中…'
@@ -513,18 +404,20 @@ export function TopBar({
                               ? compact
                                 ? `${activeKB}KB · 超過`
                                 : `${activeKB} KB · 保存不可`
-                              : compact || isStatic || !gifResult
+                              : compact
+                                ? `${activeKB}/128KB`
+                                : isStatic || !gifResult
                                 ? `${activeKB} / 128 KB`
-                                : `${activeKB} / 128 KB · ${gifResult.frameCount}f`}
+                                : `${activeKB} / 128 KB · ${gifResult.frameCount}コマ`}
                   </div>
-                  <div className={compact ? 'h-[3px] w-full min-w-12 max-w-16 bg-[#26292E]' : 'h-[3px] w-16 bg-[#26292E]'}>
+                  <div className={compact ? 'h-[3px] w-full min-w-12 max-w-16 bg-line' : 'h-[3px] w-16 bg-line'}>
                     <div
                       className={`h-full transition-all duration-150 ${
                         underLimit
                           ? ratioPct > 85
-                            ? 'bg-[#F59E0B]'
-                            : 'bg-[#10B981]'
-                          : 'bg-[#EF4444]'
+                            ? 'bg-warning-ink'
+                            : 'bg-success'
+                          : 'bg-danger'
                       }`}
                       style={{ width: `${ratioPct}%` }}
                     />
@@ -533,10 +426,97 @@ export function TopBar({
               </div>
             </div>
           </div>
+          {/* Save: one primary button, everything else in a single menu */}
+          <div
+            ref={saveMenuRef}
+            data-tour="export-actions"
+            className="header-exports relative order-2 flex shrink-0 items-center gap-1 xl:order-4"
+          >
+            {activeTab === 'speed-compare' ? (
+              <button
+                type="button"
+                onClick={onBackToEditor}
+                className="header-primary inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-xs border border-edge bg-raised px-2.5 text-xs font-semibold text-ink transition hover:border-edge-strong hover:bg-hover"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+                エディタに戻る
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onDownloadPrimary}
+                  disabled={exportBlocked || !underLimit}
+                  title={blockedTitle ?? problem ?? undefined}
+                  className="header-primary inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-xs bg-primary px-2.5 text-xs font-semibold text-white transition hover:bg-primary-bright disabled:opacity-40"
+                >
+                  <Download className="h-3.5 w-3.5 shrink-0" />
+                  {isStatic ? 'PNG保存' : 'GIF保存'}
+                </button>
+                <button
+                  type="button"
+                  aria-label={compact ? 'ほかの保存' : undefined}
+                  aria-haspopup="menu"
+                  aria-expanded={saveMenuOpen}
+                  aria-busy={Boolean(zipProgress)}
+                  disabled={exportBlocked || !canSavePng}
+                  title={blockedTitle ?? 'PNG、コピー、絵文字パック、定番7点、連結タイル、速度別'}
+                  onClick={() => setSaveMenuOpen(open => !open)}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-xs border border-edge bg-raised px-2 text-xs font-medium text-ink-soft transition hover:border-edge-strong hover:bg-hover disabled:opacity-40"
+                >
+                  {compact ? <Ellipsis className="size-4 shrink-0" /> : <>
+                    {zipProgress
+                      ? `ZIP ${zipProgress.current}/${zipProgress.total}…`
+                      : isExportingZip
+                        ? 'ZIP…'
+                        : 'ほかの保存'}
+                    <ChevronDown className="h-3 w-3 shrink-0 text-ink-muted" />
+                  </>}
+                </button>
+                {saveMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="ほかの保存"
+                    onKeyDown={moveInMenu}
+                    className={`absolute top-full right-0 z-50 mt-1 w-64 max-w-[calc(100vw-6rem)] rounded-sm border border-edge bg-panel p-1 text-left shadow-xl ${compact ? '' : 'max-md:right-auto max-md:left-0'}`}
+                  >
+                    {!isStatic && (
+                      <SaveItem autoFocus title="PNGで保存" note="動きのない静止画"
+                        onSelect={pick(onDownloadPng)} />
+                    )}
+                    <SaveItem autoFocus={isStatic} title="PNGをコピー" note="保存せずにそのまま貼り付け"
+                      disabled={!pngCopy.canCopy}
+                      onSelect={pick(() => void pngCopy.copy())} />
+                    <div className="mt-1 border-t border-line px-2 pt-2 pb-1 text-xs font-bold text-ink-muted">
+                      まとめて保存（ZIP）
+                    </div>
+                    <SaveItem title="絵文字パックを編集" note="好きな動きを選び、名前と周期を個別に設定"
+                      onSelect={pick(onOpenPack)} />
+                    <SaveItem title="定番7点を保存" note="静止画、回転、浮遊、バウンス、うなずき、シェイク、パーティ"
+                      onSelect={pick(onDownloadStarterZip)} />
+                    <SaveItem title="連結タイル" note="横長バナーや大きな絵文字を分割"
+                      onSelect={pick(onOpenTiles)} />
+                    <SaveItem title="速度別に保存" note="6段階の速さを見比べて選ぶ"
+                      onSelect={pick(onOpenSpeedCompare)} />
+                  </div>
+                )}
+              </>
+            )}
+            {clickGuard && <div aria-hidden className="fixed inset-0 z-50" />}
+            {pngCopy.message && (
+              <span role="status" className="pointer-events-none fixed inset-x-4 bottom-20 z-50 mx-auto w-fit rounded-sm border border-edge-strong bg-panel p-2 text-xs text-white shadow-xl">
+                {pngCopy.message}
+              </span>
+            )}
+          </div>
+
+          {/* Tablet divider */}
+          <div className="order-3 hidden h-px w-full bg-hover md:block xl:hidden" />
+
         </>
       ) : (
-        <div className="header-limit order-2 whitespace-nowrap font-mono text-[10px] tracking-wide text-[#9CA3AF]">
-          128×128 PX · &lt;128 KB
+        <div className="header-limit order-2 whitespace-nowrap font-mono text-xs tracking-wide text-ink-muted">
+          128×128px · 128KB未満
         </div>
       )}
     </header>

@@ -21,7 +21,8 @@ export default defineConfig({
     { name: 'webkit', use: { browserName: 'webkit' } },
   ],
   webServer: {
-    command: 'npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
+    command: 'npm run preview -- --host 127.0.0.1 --port 4173 --strictPort' +
+      (process.env.SHARK_PREVIEW_DIR ? ' --outDir "$SHARK_PREVIEW_DIR"' : ''),
     url: baseURL,
   },
 });

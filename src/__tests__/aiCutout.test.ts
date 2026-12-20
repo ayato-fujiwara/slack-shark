@@ -81,6 +81,6 @@ describe('AI mask lifecycle', () => {
     expect(JSON.stringify(calls[1])).not.toBe(JSON.stringify(calls[0]));
     expect(JSON.stringify(calls[2])).toBe(JSON.stringify(calls[1]));
     expect(first).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledWith(expect.objectContaining({ label: '被写体を解析・切り抜き中…' }));
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ label: '被写体を解析して背景を消しています…' }));
   });
 });

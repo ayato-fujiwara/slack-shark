@@ -112,6 +112,32 @@ describe('editable Slack Shark projects', () => {
     await expect(restoreProject(project)).rejects.toThrow(/破損/);
   });
 
+  it('retains a source clip, a custom rate, layered effects and independent speed selections', async () => {
+    const gif = media({ format: 'gif', frames: [100, 200, 700].map(delayMs => ({ canvas, delayMs })) });
+    const state = editor();
+    state.settings = {
+      ...state.settings, animation: 'original', originalStart: 1, originalEnd: 2,
+      originalSpeed: 1.35, originalEffects: ['party', 'hearts'], selectedGifFrameIndex: 1,
+    };
+    const project = captureProject(gif, {
+      ...state, speedIds: ['standard'], originalSpeedIds: ['turbo'], compareOriginal: true,
+    }, null);
+    vi.mocked(loadMediaFile).mockResolvedValueOnce(gif);
+    const restored = await restoreProject(await decodeProject(await encodeProject(project)));
+    expect(restored.header).toEqual(project.header);
+  });
+
+  it.each([
+    { originalEnd: 3 }, { originalStart: 2, originalEnd: 1 }, { originalSpeed: 0.45 },
+    { originalSpeed: 2.1 }, { originalEffects: ['spin'] }, { originalEffects: ['party', 'party'] },
+  ])('rejects invalid original GIF settings (%o)', async patch => {
+    const gif = media({ format: 'gif', frames: [100, 200, 700].map(delayMs => ({ canvas, delayMs })) });
+    const state = editor();
+    Object.assign(state.settings, { animation: 'original', ...patch });
+    vi.mocked(loadMediaFile).mockResolvedValue(gif);
+    await expect(restoreProject(captureProject(gif, state, null))).rejects.toThrow(/破損/);
+  });
+
   it.each([{ page: 1 }, { width: 41 }, { layers: [true] }])('disposes a mismatched source (%o)', async patch => {
     const dispose = vi.fn();
     vi.mocked(loadMediaFile).mockResolvedValueOnce(media({ dispose }));

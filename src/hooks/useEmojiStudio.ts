@@ -1,5 +1,8 @@
+import { confirmAction } from '../components/ConfirmDialog';
+import { useStampFontEpoch } from './useStampFontEpoch';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  SPEED_PRESETS,
   createDefaultSettings,
   getAnimationMeta,
   normalizeSlackShortcode,
@@ -15,6 +18,9 @@ import {
   type SampleId,
 } from '../lib/loaders';
 import { captureProject, packMask, PROJECT_EXTENSION, type Project, type RestoredProject } from '../lib/projects/project';
+import { DEFAULT_STAMP, hasStamp } from '../lib/animations/stamp';
+import { createTextSource } from '../lib/loaders/textSource';
+import { useEditorHistory, type EditorStep } from './useEditorHistory';
 import { useProjectRecovery } from './useProjectRecovery';
 import { runAiSubjectCutout } from '../lib/processing/aiCutout';
 import {
@@ -49,6 +55,7 @@ import type {
   CropRect,
   CutoutMaskData,
   EditorSettings,
+  EmojiPack,
   ExportCompleteInfo,
   GifExportResult,
   LoadedMedia,
@@ -65,6 +72,7 @@ export interface AiCutoutStatus {
   error: string | null;
 }
 
+const allSpeeds = SPEED_PRESETS.map(preset => preset.id);
 const MAX_UNDO_STEPS = 20;
 
 const ENCODING_SETTING_KEYS: ReadonlyArray<keyof EditorSettings> = [
@@ -79,11 +87,16 @@ const ENCODING_SETTING_KEYS: ReadonlyArray<keyof EditorSettings> = [
 
 export function useEmojiStudio() {
   const [media, setMedia] = useState<StudioMedia | null>(null);
+  const stampFontEpoch = useStampFontEpoch();
   const [settings, setSettings] = useState<EditorSettings>(() =>
     createDefaultSettings('custom_emoji'),
   );
   const [isCustomEmojiName, setIsCustomEmojiName] = useState(false);
   const [hasCustomDuration, setHasCustomDuration] = useState(false);
+  const [pack, setPack] = useState<EmojiPack>({ prefix: '', items: [] });
+  const [speedIds, setSpeedIds] = useState(allSpeeds);
+  const [originalSpeedIds, setOriginalSpeedIds] = useState(allSpeeds);
+  const [compareOriginal, setCompareOriginal] = useState(false);
   const [activeTab, setActiveTab] = useState<StudioTab>('editor');
   const [previewTheme, setPreviewTheme] = useState<PreviewTheme>('dark');
   const [sourceView, setSourceView] = useState<'live' | 'encoded'>('live');
@@ -131,10 +144,6 @@ export function useEmojiStudio() {
     setLastExport(null);
   }, []);
 
-  const notifyExportComplete = useCallback((info: ExportCompleteInfo) => {
-    setLastExport(info);
-  }, []);
-
   const prevGifUrlRef = useRef<string | null>(null);
   const prevPngUrlRef = useRef<string | null>(null);
   const activeDisposeRef = useRef<LoadedMedia['dispose']>(undefined);
@@ -145,8 +154,8 @@ export function useEmojiStudio() {
   // Resolve pending loads against the most recent committed edits, including
   // brush strokes made while a HEIC file or a PDF page is being decoded.
   const edit = useMemo(
-    () => ({ media, settings, maskRevision }),
-    [media, settings, maskRevision],
+    () => ({ media, settings, maskRevision, pack, speedIds, originalSpeedIds }),
+    [media, settings, maskRevision, pack, speedIds, originalSpeedIds],
   );
   const currentEditRef = useRef(edit);
   const savedEditRef = useRef(edit);
@@ -161,9 +170,13 @@ export function useEmojiStudio() {
     currentEditRef.current = edit;
   }, [edit, media]);
 
-  const canReplaceEdits = useCallback(() => {
+  const canReplaceEdits = useCallback(async () => {
     return (!cropDraftDirtyRef.current && currentEditRef.current === savedEditRef.current) ||
-      window.confirm('未保存の編集内容が失われます。変更を破棄して切り替えますか？');
+      confirmAction({
+        title: '編集内容を破棄して切り替えますか？',
+        message: '保存していない編集内容は失われます。',
+        confirmLabel: '破棄して切り替える',
+      });
   }, []);
 
   // ZIP generation yields between items. Cancel the old pack if the user
@@ -211,12 +224,13 @@ export function useEmojiStudio() {
 
   const applyNewMedia = useCallback(
     (loaded: StudioMedia, restored?: RestoredProject) => {
-      if (!canReplaceEdits()) {
-        loaded.dispose?.();
-        return;
-      }
       const header = restored?.header;
-      const nextSettings = header?.settings ?? createDefaultSettings(loaded.baseName);
+      const nextSettings = header ? { ...header.settings } : createDefaultSettings(loaded.baseName);
+      if (header) {
+        nextSettings.emojiName = /[a-z0-9]/i.test(nextSettings.emojiName)
+          ? normalizeSlackShortcode(nextSettings.emojiName)
+          : suggestEmojiName(loaded.baseName, nextSettings, loaded);
+      }
       let openInitialCrop = false;
       if (!header) {
         const ctx = loaded.canvas.getContext('2d', { willReadFrequently: true });
@@ -229,6 +243,11 @@ export function useEmojiStudio() {
             width, height, hasOpaqueBackgroundRgba(data, width, height),
             (loaded.frames?.length ?? 0) > 1,
           );
+        }
+        if (loaded.textOnly) {
+          openInitialCrop = false;
+          nextSettings.animation = 'static';
+          nextSettings.stamp = { ...DEFAULT_STAMP, text: '了解', size: 100, position: 'center' };
         }
         if ((loaded.frames?.length ?? 0) > 1) nextSettings.animation = 'original';
         nextSettings.emojiName = suggestEmojiName(loaded.baseName, nextSettings, loaded);
@@ -252,6 +271,10 @@ export function useEmojiStudio() {
       setLastExport(null);
       setIsCustomEmojiName(header?.isCustomEmojiName ?? false);
       setHasCustomDuration(header?.hasCustomDuration ?? false);
+      setPack(header?.pack ?? { prefix: normalizeSlackShortcode(loaded.baseName).slice(0, 64), items: [] });
+      setSpeedIds(header?.speedIds ?? allSpeeds);
+      setOriginalSpeedIds(header?.originalSpeedIds ?? allSpeeds);
+      setCompareOriginal(header?.compareOriginal ?? (nextSettings.animation === 'original'));
       setSourceView(header?.sourceView ?? 'live');
       if (header) setPreviewTheme(header.previewTheme);
       setMedia(loaded);
@@ -261,22 +284,26 @@ export function useEmojiStudio() {
       setCropEditMode(openInitialCrop);
       setIsInitialCrop(openInitialCrop);
       setActiveTab(header?.activeTab ?? 'editor');
+      return true;
     },
-    [resetMaskState, canReplaceEdits],
+    [resetMaskState],
   );
 
   // All input routes share a request id. A slow restore must not replace a
   // later drop, and a rejected restore must leave the current document usable.
   const handleLoadFile = useCallback(
-    async (input: File | SampleId | Project) => {
+    async (input: File | SampleId | Project | 'text-only' | (() => Promise<Project>), signal?: AbortSignal) => {
       const reqId = ++loadRequestIdRef.current;
+      const cancelled = () => reqId !== loadRequestIdRef.current || signal?.aborted;
       setLoadingFile(true);
       setLoadError(null);
       let candidate: StudioMedia | undefined;
       try {
+        if (typeof input === 'function') input = await input();
+        if (cancelled()) return false;
         let restored: RestoredProject | undefined;
         if (typeof input === 'string') {
-          candidate = await loadSamplePreset(input);
+          candidate = input === 'text-only' ? await createTextSource() : await loadSamplePreset(input);
         } else if ('header' in input || input.name.toLowerCase().endsWith(PROJECT_EXTENSION)) {
           const { decodeProject, restoreProject } = await import('../lib/projects/projectFile');
           restored = await restoreProject('header' in input ? input : await decodeProject(input));
@@ -284,21 +311,23 @@ export function useEmojiStudio() {
         } else {
           candidate = { ...await loadMediaFile(input), sourceFile: input };
         }
-        if (reqId !== loadRequestIdRef.current) {
+        // The question waits for an answer, so check again for a newer request afterwards.
+        if (cancelled() || !(await canReplaceEdits()) || cancelled()) {
           candidate.dispose?.();
-          return;
+          return false;
         }
-        applyNewMedia(candidate, restored);
+        return applyNewMedia(candidate, restored);
       } catch (err) {
         candidate?.dispose?.();
-        if (reqId === loadRequestIdRef.current) {
+        if (!cancelled()) {
           setLoadError(err instanceof Error ? err.message : 'ファイルの読み込みに失敗しました。');
         }
+        return false;
       } finally {
         if (reqId === loadRequestIdRef.current) setLoadingFile(false);
       }
     },
-    [applyNewMedia],
+    [applyNewMedia, canReplaceEdits],
   );
 
   const handleLoadDemo = useCallback(
@@ -314,10 +343,11 @@ export function useEmojiStudio() {
   }, [maskRevision]);
 
   const project = useMemo(() => media && !isInitialCrop ? captureProject(media, {
+    pack, speedIds, originalSpeedIds, compareOriginal,
     settings, isCustomEmojiName, hasCustomDuration, activeTab, previewTheme, sourceView, maskEditMode,
   }, maskBlob) : null, [
     media, isInitialCrop, settings, isCustomEmojiName, hasCustomDuration, activeTab,
-    previewTheme, sourceView, maskEditMode, maskBlob,
+    previewTheme, sourceView, maskEditMode, maskBlob, pack, speedIds, originalSpeedIds, compareOriginal,
   ]);
 
   const markProjectSaved = useCallback(() => {
@@ -325,12 +355,34 @@ export function useEmojiStudio() {
   }, [edit]);
 
   const recovery = useProjectRecovery(
-    project,
+    project, edit,
     cropEditMode ? 'トリミングを確定またはキャンセルしてから保存してください。'
       : loadingFile || aiCutoutStatus.running ? '処理が完了してから保存してください。' : null,
     markProjectSaved,
-    handleLoadFile,
+    async input => { await handleLoadFile(input); },
   );
+
+  const { updateRecent } = recovery;
+  const notifyExportComplete = useCallback((
+    info: ExportCompleteInfo,
+    variant?: { settings: EditorSettings; thumbnail: Blob },
+  ) => {
+    setLastExport(info);
+    if (!project) return;
+    const thumbnail = variant?.thumbnail ??
+      (settings.animation === 'static' ? pngResult?.blob : gifResult?.blob);
+    if (!thumbnail) return;
+    const name = info.kind === 'zip' ? settings.emojiName : info.shortcode;
+    const snapshot = variant ? {
+      ...project, header: {
+        ...project.header, settings: variant.settings, activeTab: 'editor' as const,
+        hasCustomDuration: variant.settings.animation !== 'original' && variant.settings.animation !== 'static'
+          ? true : project.header.hasCustomDuration,
+        isCustomEmojiName: variant.settings.emojiName !== suggestEmojiName(project.header.baseName, variant.settings, media),
+      },
+    } : project;
+    void updateRecent({ name, project: snapshot, thumbnail });
+  }, [updateRecent, project, media, settings, gifResult, pngResult]);
 
   const dismissLoadError = useCallback(() => {
     setLoadError(null);
@@ -350,6 +402,7 @@ export function useEmojiStudio() {
     [
       media,
       settings.animation,
+      settings.originalSpeed, settings.originalStart, settings.originalEnd, settings.originalEffects,
       settings.durationSec,
       settings.direction,
       settings.intensity,
@@ -365,7 +418,7 @@ export function useEmojiStudio() {
 
   const setCustomEmojiName = useCallback(
     (raw: string) => {
-      const cleaned = raw.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+      const cleaned = /[a-z0-9]/i.test(raw) ? normalizeSlackShortcode(raw) : autoEmojiName;
       const isCustom = cleaned !== autoEmojiName;
       setIsCustomEmojiName(isCustom);
       setSettings((prev) => ({
@@ -412,11 +465,12 @@ export function useEmojiStudio() {
   );
 
   const selectAnimation = useCallback(
-    (animation: AnimationId) => {
+    (animation: AnimationId, resetDuration = false) => {
+      if (resetDuration) setHasCustomDuration(false);
       const meta = getAnimationMeta(animation);
       setSettings((prev) => {
         const keepDuration =
-          hasCustomDuration || animation === 'static' || animation === 'original';
+          (!resetDuration && hasCustomDuration) || animation === 'static' || animation === 'original';
         const next: EditorSettings = {
           ...prev,
           animation,
@@ -472,7 +526,8 @@ export function useEmojiStudio() {
       setLoadError(null);
       try {
         const canvas = await media.renderPage(pageIndex);
-        if (reqId !== loadRequestIdRef.current || !canReplaceEdits()) return;
+        if (reqId !== loadRequestIdRef.current || !(await canReplaceEdits()) ||
+            reqId !== loadRequestIdRef.current) return;
         resetMaskState();
         const nextMedia: StudioMedia = {
           ...media,
@@ -666,9 +721,13 @@ export function useEmojiStudio() {
     setIsInitialCrop(false);
   }, []);
 
-  const requestLeaveCrop = () => {
+  const requestLeaveCrop = async () => {
     if (!cropEditMode) return true;
-    if (cropDraftDirtyRef.current && !window.confirm('調整中のトリミング範囲を破棄して切り替えますか？')) {
+    if (cropDraftDirtyRef.current && !(await confirmAction({
+      title: 'トリミングを中止して切り替えますか？',
+      message: '調整中のトリミング範囲は破棄されます。',
+      confirmLabel: '破棄して切り替える',
+    }))) {
       return false;
     }
     skipOrCancelCrop();
@@ -734,6 +793,9 @@ export function useEmojiStudio() {
       ) {
         const master = syncActiveMaskToMaster(cutoutMask, targetCropRect);
         if (master) {
+          // Retain the old planes for global undo when AI replaces an
+          // existing result. Brush strokes still use the mask editor's stack.
+          masterMaskRef.current = { ...master, ...snapshotManualLayers(master) };
           undoStackRef.current.push(snapshotManualLayers(master, true));
           if (undoStackRef.current.length > MAX_UNDO_STEPS) {
             undoStackRef.current.shift();
@@ -775,12 +837,12 @@ export function useEmojiStudio() {
         label: '',
         pct: 0,
         error: !navigator.onLine
-          ? 'オフラインのためAIモデルを読み込めません。接続を確認してもう一度お試しください。手動での切り抜きも可能です。'
+          ? 'オフラインのためAIモデルを読み込めません。接続を確認してもう一度お試しください。手作業で背景を消すこともできます。'
           : err instanceof TypeError
             ? 'AIモデルを読み込めませんでした。通信環境を確認してもう一度お試しください。'
             : err instanceof Error
-              ? `AI切り抜きに失敗しました。 ${err.message}`
-              : 'AI切り抜きに失敗しました。通信環境をご確認のうえ再試行してください。',
+              ? `AIで背景を消せませんでした。 ${err.message}`
+              : 'AIで背景を消せませんでした。通信環境をご確認のうえ再試行してください。',
       });
     }
   }, [
@@ -933,6 +995,38 @@ export function useEmojiStudio() {
     }));
   }, [resetMaskState]);
 
+  const historyStep = useMemo(() => ({
+    media, settings, isCustomEmojiName, hasCustomDuration, master: masterMaskRef.current,
+  }), [media, settings, isCustomEmojiName, hasCustomDuration, maskRevision]);
+
+  const restoreStep = useCallback((step: EditorStep) => {
+    const maskChanged = step.master !== masterMaskRef.current;
+    if (step.settings.cropRect !== settings.cropRect || maskChanged) {
+      const { master } = step;
+      masterMaskRef.current = master;
+      setCutoutMask(master && extractSubMaskFromMaster(
+        master, resolveEffectiveCropRect(step.settings.cropRect, master.width, master.height),
+      ));
+      setMaskRevision(n => n + 1);
+    }
+    // Brush snapshots use source coordinates. A crop changes only which
+    // portion is displayed, not the master mask or its undo/redo history.
+    if (maskChanged) {
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      syncHistoryCounts();
+    }
+    setSettings(step.settings);
+    setMedia(step.media);
+    setIsCustomEmojiName(step.isCustomEmojiName);
+    setHasCustomDuration(step.hasCustomDuration);
+    setEyedropperActive(false);
+  }, [settings.cropRect, syncHistoryCounts]);
+
+  const history = useEditorHistory(historyStep,
+    maskEditMode || cropEditMode || loadingFile || aiCutoutStatus.running || activeTab !== 'editor',
+    restoreStep);
+
   const needsOriginalFrames =
     settings.animation === 'original' &&
     Boolean(media?.frames && media.frames.length > 1);
@@ -940,6 +1034,7 @@ export function useEmojiStudio() {
   const preprocessConfig: PreprocessSettings = useMemo(
     () => ({
       animation: needsOriginalFrames ? 'original' : 'spin',
+      originalStart: settings.originalStart, originalEnd: settings.originalEnd,
       cropRect: settings.cropRect,
       selectedGifFrameIndex: settings.selectedGifFrameIndex,
       cutoutEnabled: settings.cutoutEnabled,
@@ -960,7 +1055,7 @@ export function useEmojiStudio() {
       outlineWidth: settings.outlineWidth,
     }),
     [
-      needsOriginalFrames,
+      needsOriginalFrames, settings.originalStart, settings.originalEnd,
       settings.cropRect,
       settings.selectedGifFrameIndex,
       settings.cutoutEnabled,
@@ -989,6 +1084,11 @@ export function useEmojiStudio() {
     return prepareMediaSource(media, preprocessConfig, cutoutMask);
   }, [media, cropEditMode, isInitialCrop, preprocessConfig, cutoutMask, maskRevision]);
 
+  const stillPrepared = useMemo(() => {
+    if (!needsOriginalFrames || !media || !prepared) return prepared;
+    return prepareMediaSource(media, { ...preprocessConfig, animation: 'spin' }, cutoutMask);
+  }, [needsOriginalFrames, media, prepared, preprocessConfig, cutoutMask]);
+
   const staticShortcode = useMemo(() => {
     if (settings.animation === 'static') {
       return normalizeSlackShortcode(settings.emojiName || autoEmojiName);
@@ -1014,7 +1114,7 @@ export function useEmojiStudio() {
   // Debounced live encoding so UI sliders stay snappy while showing real <128KB size.
   // Excludes `emojiName` and `cutoutModel` so typing a shortcode never triggers GIF re-encoding.
   useLayoutEffect(() => {
-    if (!prepared) {
+    if (!prepared || !stillPrepared) {
       setGifResult(null);
       setPngResult(null);
       setEncodeError(null);
@@ -1027,13 +1127,14 @@ export function useEmojiStudio() {
     setIsEncoding(true);
     setEncodeError(null);
 
+    if (history.dragging) return;
     const timer = window.setTimeout(async () => {
       try {
         const activeSettings = latestSettingsRef.current;
         const activeStaticCode = latestStaticShortcodeRef.current;
 
         const png = await exportStaticPng(
-          prepared,
+          stillPrepared,
           activeSettings,
           activeStaticCode,
         );
@@ -1083,7 +1184,7 @@ export function useEmojiStudio() {
       } finally {
         if (!signal.aborted) setIsEncoding(false);
       }
-    }, 120);
+    }, 350);
 
     return () => {
       controller.abort();
@@ -1091,6 +1192,8 @@ export function useEmojiStudio() {
     };
   }, [
     prepared,
+    stillPrepared, history.dragging,
+    settings.stamp, stampFontEpoch, settings.originalSpeed, settings.originalEffects,
     encodeRetryCount,
     settings.animation,
     settings.durationSec,
@@ -1122,7 +1225,7 @@ export function useEmojiStudio() {
   }, []);
 
   const exportBlocked =
-    !prepared || prepared.bbox.isEmpty || cropEditMode || isEncoding ||
+    !prepared || (prepared.bbox.isEmpty && !hasStamp(settings)) || cropEditMode || isEncoding ||
     loadingFile || aiCutoutStatus.running || Boolean(encodeError);
 
   const downloadPrimary = useCallback(() => {
@@ -1168,17 +1271,20 @@ export function useEmojiStudio() {
       kind: 'png',
       fileName,
       shortcode: staticShortcode,
+    }, {
+      thumbnail: pngResult.blob,
+      settings: { ...settings, animation: 'static', emojiName: staticShortcode },
     });
   }, [
     downloadImage,
     exportBlocked,
     pngResult,
-    staticShortcode,
+    staticShortcode, settings,
     notifyExportComplete,
   ]);
 
   const downloadStarterZip = useCallback(async () => {
-    if (exportBlocked || zipLockRef.current || !prepared) return;
+    if (exportBlocked || zipLockRef.current || !stillPrepared) return;
     const controller = new AbortController();
     zipLockRef.current = controller;
     setIsExportingZip(true);
@@ -1195,7 +1301,7 @@ export function useEmojiStudio() {
         { ...settings, animation: 'static' },
         media,
       );
-      const png = await exportStaticPng(prepared, settings, packStaticName);
+      const png = await exportStaticPng(stillPrepared, settings, packStaticName);
       URL.revokeObjectURL(png.url);
       if (controller.signal.aborted) return;
       const pngProblem = outputProblem(png);
@@ -1206,20 +1312,13 @@ export function useEmojiStudio() {
       const still = { fileName: png.fileName, bytes: png.bytes };
       setZipProgress({ current: 1, total: totalItems });
 
-      const packAnims: { id: AnimationId; dur: number }[] = [
-        { id: 'spin', dur: settings.durationSec },
-        { id: 'float', dur: 1.8 },
-        { id: 'bounce', dur: 0.8 },
-        { id: 'nod', dur: 0.7 },
-        { id: 'shake', dur: 0.4 },
-        { id: 'party', dur: 0.6 },
-      ];
-
-      const jobs = packAnims.map(({ id, dur }) => {
+      const packAnims: AnimationId[] = ['spin', 'float', 'bounce', 'nod', 'shake', 'party'];
+      const jobs = packAnims.map(id => {
+        const dur = id === 'spin' ? settings.durationSec : getAnimationMeta(id).defaultDurationSec;
         const variant = { ...settings, animation: id, durationSec: dur };
         return { ...variant, emojiName: suggestEmojiName(base, variant, media) };
       });
-      const gifs = await encodeGifBatch(prepared, jobs, controller.signal, count =>
+      const gifs = await encodeGifBatch(stillPrepared, jobs, controller.signal, count =>
         setZipProgress({ current: count + 1, total: totalItems }),
       );
       if (controller.signal.aborted) return;
@@ -1228,7 +1327,7 @@ export function useEmojiStudio() {
       triggerDownload(zipBlob, zipFileName);
       notifyExportComplete({
         kind: 'zip',
-        fileName: zipFileName,
+        fileName: zipFileName, blob: zipBlob,
       });
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -1243,7 +1342,7 @@ export function useEmojiStudio() {
       setZipProgress(null);
     }
   }, [
-    prepared,
+    stillPrepared,
     exportBlocked,
     media,
     settings,
@@ -1251,7 +1350,11 @@ export function useEmojiStudio() {
   ]);
 
   return {
-    media,
+    media, stillPrepared, history,
+    pack, setPack, speedIds, setSpeedIds, originalSpeedIds, setOriginalSpeedIds,
+    compareOriginal, setCompareOriginal,
+    notifyBatchComplete: setLastExport,
+    cancelStarterZip: () => zipLockRef.current?.abort(),
     uncroppedBaseCanvas,
     rawBaseCanvas,
     prepared,

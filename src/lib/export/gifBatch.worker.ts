@@ -10,5 +10,6 @@ self.onmessage = ({ data }: MessageEvent<BatchRequest>) => {
     }
   } finally {
     source.canvas.close();
+    source.stampBitmap?.close();
   }
 };

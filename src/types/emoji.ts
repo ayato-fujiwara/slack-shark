@@ -34,6 +34,7 @@ export interface VectorRegion extends CropRect {
 }
 
 export interface LoadedMedia {
+  textOnly?: boolean;
   fileName: string;
   baseName: string;
   format: SourceFormat;
@@ -82,6 +83,9 @@ export type AnimationId =
   | 'dive'
   | 'original';
 
+export const ORIGINAL_EFFECTS = ['party', 'shake', 'sparkle', 'hearts', 'confetti'] as const;
+export type OriginalEffect = (typeof ORIGINAL_EFFECTS)[number];
+
 export type AnimationCategory =
   | 'static'
   | 'rotation'
@@ -112,9 +116,32 @@ export interface CutoutMaskData {
   manualErase: Uint8Array;
 }
 
+export interface EmojiPack {
+  prefix: string;
+  items: { animation: AnimationId; durationSec: number; name: string }[];
+}
+
+export interface StampSettings {
+  text: string;
+  position: 'top' | 'center' | 'bottom';
+  color: string;
+  outline: 'black' | 'white';
+  size: number;
+  font?: 'gothic' | 'rounded' | 'pop';
+  gradientColor?: string;
+  doubleOutline?: boolean;
+  singleLine?: boolean;
+}
+
 export interface EditorSettings {
   animation: AnimationId;
   durationSec: number;
+  originalSpeed?: number;
+  /** Inclusive, zero-based source frame indices. Omitted bounds include the full GIF. */
+  originalStart?: number;
+  originalEnd?: number;
+  originalEffects?: OriginalEffect[];
+  stamp?: StampSettings;
   direction: 'ccw' | 'cw';
   intensity: number;
   easing: EasingMode;
@@ -190,6 +217,7 @@ export interface GifExportResult {
 }
 
 export interface PngExportResult {
+  suggestedOutline?: 'white' | 'black';
   blob: Blob;
   bytes: Uint8Array;
   url: string;
@@ -200,4 +228,4 @@ export interface PngExportResult {
 
 export type ExportCompleteInfo =
   | { kind: 'gif' | 'png'; fileName: string; shortcode: string }
-  | { kind: 'zip'; fileName: string };
+  | { kind: 'zip'; fileName: string; blob: Blob };

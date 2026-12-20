@@ -1,15 +1,17 @@
 import type { AnimationId, CropRect, EditorSettings, SourceFrame } from '../../types/emoji';
 import { findFrameIndexAtTimeMs } from '../export/gifDecoder';
+import { originalTimeline } from '../export/originalSpeed';
 import type { AlphaBBox, EnclosingCircle } from '../processing/geometry';
 import { applyHueShiftRgba } from '../processing/imageEffects';
 import type { PreparedSource } from '../processing/preprocess';
 import { paintMotionLayers } from './motionEffects';
 import { getAnimationMeta } from './registry';
 import { computeAnimationFrameState } from './renderer';
+import { getStampCanvas, stampSubject } from './stamp';
 
 export interface ThumbnailSprite {
   canvas: HTMLCanvasElement | HTMLImageElement;
-  bbox: Pick<AlphaBBox, 'width' | 'height' | 'cx' | 'cy'>;
+  bbox: Pick<AlphaBBox, 'width' | 'height' | 'cx' | 'cy'> & { isEmpty?: boolean };
   mec?: EnclosingCircle;
   crop?: CropRect;
 }
@@ -48,6 +50,7 @@ export function prepareThumbnailSprite(
       height: Math.max(1, src.bbox.height * ratio),
       cx: src.bbox.cx * ratio,
       cy: src.bbox.cy * ratio,
+      isEmpty: src.bbox.isEmpty,
     },
     mec: {
       cx: src.mec.cx * ratio,
@@ -66,15 +69,21 @@ export function prepareOriginalTile(
   frames: readonly SourceFrame[] | undefined,
   processed: readonly PreparedSource[] | undefined,
   cropRect: CropRect | null,
+  speed = 1,
+  start = 0,
+  end = (frames?.length ?? 1) - 1,
 ) {
   if (!frames || frames.length < 2) return null;
-  const delays = frames.map(frame => frame.delayMs);
+  const clip = frames.slice(start, end + 1);
+  if (clip.length === 0) return null;
+  const { indices, delaysMs } = originalTimeline(clip.map(frame => frame.delayMs), speed);
   const { width, height } = cropRect ?? frames[0].canvas;
   const bbox = { width, height, cx: width / 2, cy: height / 2 };
-  const tiles: readonly ThumbnailSprite[] = processed?.length === frames.length
+  const tiles: readonly ThumbnailSprite[] = processed?.length === clip.length
     ? processed
-    : frames.map(({ canvas }) => ({ canvas, bbox, crop: cropRect ?? undefined }));
-  return (elapsedMs: number) => tiles[findFrameIndexAtTimeMs(delays, elapsedMs)];
+    : clip.map(({ canvas }) => ({ canvas, bbox, crop: cropRect ?? undefined }));
+  const at = (elapsedMs: number) => tiles[indices[findFrameIndexAtTimeMs(delaysMs, elapsedMs)]];
+  return Object.assign(at, { durationMs: delaysMs.reduce((sum, ms) => sum + ms, 0) });
 }
 
 function drawStar(
@@ -119,6 +128,10 @@ export function drawMotionTileFrame(
   const meta = getAnimationMeta(animationId);
 
   ctx.clearRect(0, 0, pixelSize, pixelSize);
+
+  const stamp = getStampCanvas(settings.stamp);
+  const textOnly = stamp && active.bbox.isEmpty;
+  if (stamp && textOnly) active = stampSubject(stamp);
 
   const animState = computeAnimationFrameState(animationId, progress01, settings);
   const paddingInTile = settings.paddingPx * (pixelSize / 128);
@@ -196,6 +209,9 @@ export function drawMotionTileFrame(
     ctx.putImageData(frame, 0, 0);
   }
 
+  for (const layer of animState.overlays ?? []) {
+    paintMotionLayers(ctx, pixelSize, layer, () => {});
+  }
   if (animState.sparkles.length > 0) {
     for (const star of animState.sparkles) {
       drawStar(
@@ -208,4 +224,16 @@ export function drawMotionTileFrame(
       );
     }
   }
+
+  if (stamp && !textOnly) {
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(stamp, 0, 0, pixelSize, pixelSize);
+  }
+}
+
+// A still frame that shows what each motion does: partway into the loop, and
+// for motions that start hidden or tiny, the moment the subject is in view.
+const POSTER_PROGRESS: Partial<Record<AnimationId, number>> = { peek: 0.5, zoom: 0.3 };
+export function posterProgress(id: AnimationId, isAnimated: boolean) {
+  return isAnimated ? POSTER_PROGRESS[id] ?? 0.12 : 0;
 }

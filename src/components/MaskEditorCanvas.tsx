@@ -1361,18 +1361,18 @@ export function MaskEditorCanvas({
   const actionAccent =
     effectiveAction === 'keep'
       ? {
-          stroke: '#10B981',
+          stroke: 'var(--color-success)',
           fill: 'rgba(16, 185, 129, 0.16)',
           softCore: 'rgba(16, 185, 129, 0.36)',
         }
       : effectiveAction === 'isolate'
         ? {
-            stroke: '#3B82F6',
+            stroke: 'var(--color-primary-bright)',
             fill: 'rgba(59, 130, 246, 0.16)',
             softCore: 'rgba(59, 130, 246, 0.36)',
           }
         : {
-            stroke: '#EF4444',
+            stroke: 'var(--color-danger)',
             fill: 'rgba(239, 68, 68, 0.16)',
             softCore: 'rgba(239, 68, 68, 0.36)',
           };
@@ -1460,12 +1460,12 @@ export function MaskEditorCanvas({
                 : '楕円選択: ドラッグで円・楕円に囲んで即時反映（Shiftで正円）';
 
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#0D0E10]">
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
       {/* Row 1: Primary Cutout Tool Palette & Action Bar */}
-      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#26292E] bg-[#141619] px-3 py-1.5 text-[11px]">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-3 py-1.5 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
           {/* 7-Tool Selector */}
-          <div className="flex flex-wrap rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+          <div className="flex flex-wrap rounded-xs border border-line bg-canvas p-0.5">
             {TOOLS.map(({ id, label, key, Icon }) => (
               <button
                 key={id}
@@ -1474,10 +1474,10 @@ export function MaskEditorCanvas({
                 aria-pressed={activeTool === id}
                 aria-keyshortcuts={key}
                 title={`${label}ツール (${key})`}
-                className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] px-2 text-[10.5px] font-medium transition ${
+                className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-xs px-2 text-xs font-medium transition ${
                   activeTool === id
-                    ? 'bg-[#2563EB] text-white'
-                    : 'text-[#9CA3AF] hover:bg-[#1A1D24] hover:text-white'
+                    ? 'bg-primary text-white'
+                    : 'text-ink-muted hover:bg-raised hover:text-white'
                 }`}
               >
                 <Icon className="h-3 w-3 shrink-0" />
@@ -1487,16 +1487,16 @@ export function MaskEditorCanvas({
           </div>
 
           {/* Action Mode: Erase / Keep / Isolate */}
-          <div className="flex rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+          <div className="flex rounded-xs border border-line bg-canvas p-0.5">
             <button
               type="button"
               onClick={() => setActionMode('erase')}
               aria-pressed={effectiveAction === 'erase'}
               title="選択・塗った部分を透過します（Alt押下で一時切替）"
-              className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] px-2 text-[10.5px] font-medium transition ${
+              className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-xs px-2 text-xs font-medium transition ${
                 effectiveAction === 'erase'
-                  ? 'bg-[#DC2626] text-white'
-                  : 'text-[#9CA3AF] hover:text-white'
+                  ? 'bg-danger text-white'
+                  : 'text-ink-muted hover:text-white'
               }`}
             >
               <Eraser className="h-3 w-3 shrink-0" />
@@ -1507,10 +1507,10 @@ export function MaskEditorCanvas({
               onClick={() => setActionMode('keep')}
               aria-pressed={effectiveAction === 'keep'}
               title="選択・塗った部分を復元して残します（Alt押下で一時切替）"
-              className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] px-2 text-[10.5px] font-medium transition ${
+              className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-xs px-2 text-xs font-medium transition ${
                 effectiveAction === 'keep'
-                  ? 'bg-[#059669] text-white'
-                  : 'text-[#9CA3AF] hover:text-white'
+                  ? 'bg-success text-white'
+                  : 'text-ink-muted hover:text-white'
               }`}
             >
               <Paintbrush className="h-3 w-3 shrink-0" />
@@ -1522,10 +1522,10 @@ export function MaskEditorCanvas({
                 onClick={() => setActionMode('isolate')}
                 aria-pressed={effectiveAction === 'isolate'}
                 title="囲った範囲だけを残し、外側をすべて一括消去します"
-                className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] px-2 text-[10.5px] font-medium transition ${
+                className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-xs px-2 text-xs font-medium transition ${
                   effectiveAction === 'isolate'
-                    ? 'bg-[#2563EB] text-white'
-                    : 'text-[#9CA3AF] hover:text-white'
+                    ? 'bg-primary text-white'
+                    : 'text-ink-muted hover:text-white'
                 }`}
               >
                 <Scan className="h-3 w-3 shrink-0" />
@@ -1541,9 +1541,9 @@ export function MaskEditorCanvas({
             type="button"
             onClick={onInvertMask}
             title="残す領域と消す領域を反転します"
-            className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[10px] font-medium text-[#D1D5DB] hover:bg-[#23272E] hover:text-white"
+            className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-xs border border-edge bg-raised px-2 text-xs font-medium text-ink-soft hover:bg-hover hover:text-white"
           >
-            <Contrast className="h-3 w-3 shrink-0 text-[#9CA3AF]" />
+            <Contrast className="h-3 w-3 shrink-0 text-ink-muted" />
             マスク反転
           </button>
           <button
@@ -1552,7 +1552,7 @@ export function MaskEditorCanvas({
             disabled={!canUndo}
             title="元に戻す (⌘Z)"
             aria-label="元に戻す"
-            className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[10px] text-[#D1D5DB] hover:bg-[#23272E] disabled:opacity-35"
+            className="inline-flex h-6 items-center gap-1 rounded-xs border border-edge bg-raised px-2 text-xs text-ink-soft hover:bg-hover disabled:opacity-35"
           >
             <Undo2 className="h-3 w-3" />
           </button>
@@ -1562,7 +1562,7 @@ export function MaskEditorCanvas({
             disabled={!canRedo}
             title="やり直す (⌘⇧Z)"
             aria-label="やり直す"
-            className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[10px] text-[#D1D5DB] hover:bg-[#23272E] disabled:opacity-35"
+            className="inline-flex h-6 items-center gap-1 rounded-xs border border-edge bg-raised px-2 text-xs text-ink-soft hover:bg-hover disabled:opacity-35"
           >
             <Redo2 className="h-3 w-3" />
           </button>
@@ -1570,7 +1570,7 @@ export function MaskEditorCanvas({
             type="button"
             onClick={onResetManualBrush}
             title="手動編集をすべてリセット"
-            className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[10px] text-[#D1D5DB] hover:bg-[#23272E]"
+            className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-xs border border-edge bg-raised px-2 text-xs text-ink-soft hover:bg-hover"
           >
             <RotateCcw className="h-3 w-3" />
             初期化
@@ -1578,7 +1578,7 @@ export function MaskEditorCanvas({
           <button
             type="button"
             onClick={onExit}
-            className="ml-1 inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] bg-[#2563EB] px-2.5 text-[11px] font-semibold text-white hover:bg-[#3B82F6]"
+            className="ml-1 inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-xs bg-primary px-2.5 text-xs font-semibold text-white hover:bg-primary-bright"
           >
             <Check className="h-3.5 w-3.5" />
             完了
@@ -1587,7 +1587,7 @@ export function MaskEditorCanvas({
       </div>
 
       {/* Row 2: Context-Sensitive Tool Options + Edge Refinement + View/Zoom */}
-      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#26292E] bg-[#111317] px-3 py-1 text-[10.5px]">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-3 py-1 text-xs">
         {/* Left: Active Tool Parameters */}
         <div className="flex flex-wrap items-center gap-2">
           {activeTool === 'magnetic' && (
@@ -1597,7 +1597,7 @@ export function MaskEditorCanvas({
                 onPointerEnter={() => setIsAdjustingSizeControl(true)}
                 onPointerLeave={() => setIsAdjustingSizeControl(false)}
               >
-                <span className="text-[10px] text-[#9CA3AF]">検出幅</span>
+                <span className="text-xs text-ink-muted">検出幅</span>
                 <input
                   type="range"
                   min={6}
@@ -1611,13 +1611,13 @@ export function MaskEditorCanvas({
                   aria-label="マグネット検出幅"
                   className="studio-slider w-20"
                 />
-                <span className="w-8 font-mono text-[10px] tabular-nums text-[#D1D5DB]">
+                <span className="w-8 font-mono text-xs tabular-nums text-ink-soft">
                   {magRadiusPx}px
                 </span>
               </div>
 
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] text-[#9CA3AF]">感度</span>
+                <span className="text-xs text-ink-muted">感度</span>
                 <input
                   type="range"
                   min={10}
@@ -1630,31 +1630,31 @@ export function MaskEditorCanvas({
                   aria-label="マグネットエッジ感度"
                   className="studio-slider w-20"
                 />
-                <span className="w-8 font-mono text-[10px] tabular-nums text-[#D1D5DB]">
+                <span className="w-8 font-mono text-xs tabular-nums text-ink-soft">
                   {magSensitivity}%
                 </span>
               </div>
 
-              <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-[#D1D5DB]">
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-ink-soft">
                 <input
                   type="checkbox"
                   checked={antiAlias}
                   onChange={(e) => setAntiAlias(e.target.checked)}
-                  className="accent-[#2563EB]"
+                  className="accent-primary"
                 />
                 <span>境界なめらか</span>
               </label>
 
               {magAnchors.length > 0 && (
-                <div className="flex items-center gap-1 border-l border-[#26292E] pl-2">
-                  <span className="font-mono text-[10px] tabular-nums text-[#93C5FD]">
+                <div className="flex items-center gap-1 border-l border-line pl-2">
+                  <span className="font-mono text-xs tabular-nums text-primary-ink">
                     点 {magAnchors.length}
                   </span>
                   <button
                     type="button"
                     onClick={stepBackMagneticAnchor}
                     title="最後の頂点を1つ戻す (Backspace)"
-                    className="inline-flex h-5 items-center gap-0.5 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-1.5 text-[10px] text-[#D1D5DB] hover:bg-[#23272E]"
+                    className="inline-flex h-5 items-center gap-0.5 rounded-xs border border-edge bg-raised px-1.5 text-xs text-ink-soft hover:bg-hover"
                   >
                     <Undo2 className="h-2.5 w-2.5" />
                     1つ戻す
@@ -1663,7 +1663,7 @@ export function MaskEditorCanvas({
                     type="button"
                     disabled={magAnchors.length < 2 && magLiveWire.length < 4}
                     onClick={() => commitMagneticLasso()}
-                    className="inline-flex h-5 items-center gap-0.5 rounded-[2px] bg-[#2563EB] px-1.5 text-[10px] font-semibold text-white hover:bg-[#3B82F6] disabled:opacity-40"
+                    className="inline-flex h-5 items-center gap-0.5 rounded-xs bg-primary px-1.5 text-xs font-semibold text-white hover:bg-primary-bright disabled:opacity-40"
                   >
                     <Check className="h-2.5 w-2.5" />
                     確定
@@ -1674,7 +1674,7 @@ export function MaskEditorCanvas({
                       magDraggingRef.current = false;
                       setMagneticDraft([], [], []);
                     }}
-                    className="inline-flex h-5 items-center gap-0.5 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-1.5 text-[10px] text-[#D1D5DB] hover:bg-[#23272E]"
+                    className="inline-flex h-5 items-center gap-0.5 rounded-xs border border-edge bg-raised px-1.5 text-xs text-ink-soft hover:bg-hover"
                   >
                     <X className="h-2.5 w-2.5" />
                     取消
@@ -1701,7 +1701,7 @@ export function MaskEditorCanvas({
                   <div
                     data-testid="brush-tip-swatch"
                     title={`ブラシサイズプレビュー (${brushRadiusPx}px · ${brushHardness === 'soft' ? 'ソフト' : 'ハード'})`}
-                    className="checker-dark relative flex h-[22px] w-[22px] shrink-0 items-center justify-center overflow-hidden rounded-[2px] border border-[#2D313A]"
+                    className="checker-dark relative flex h-[22px] w-[22px] shrink-0 items-center justify-center overflow-hidden rounded-xs border border-edge"
                   >
                     <span
                       className="block rounded-full"
@@ -1722,14 +1722,14 @@ export function MaskEditorCanvas({
                       }
                     />
                   </div>
-                  <span className="text-[10px] text-[#9CA3AF]">サイズ</span>
+                  <span className="text-xs text-ink-muted">サイズ</span>
                   <button
                     type="button"
                     disabled={brushRadiusPx <= brushBounds.min}
                     onClick={(e) => adjustBrushRadius(-1, e.shiftKey)}
                     title="ブラシを小さく ([ / Shift+[)"
                     aria-label="ブラシサイズを縮小"
-                    className="inline-flex h-5 w-5 items-center justify-center rounded-[2px] border border-[#2D313A] bg-[#1C1F24] font-mono text-[10px] text-[#D1D5DB] transition hover:bg-[#23272E] disabled:opacity-35"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-xs border border-edge bg-raised font-mono text-xs text-ink-soft transition hover:bg-hover disabled:opacity-35"
                   >
                     [
                   </button>
@@ -1752,29 +1752,29 @@ export function MaskEditorCanvas({
                     onClick={(e) => adjustBrushRadius(1, e.shiftKey)}
                     title="ブラシを大きく (] / Shift+])"
                     aria-label="ブラシサイズを拡大"
-                    className="inline-flex h-5 w-5 items-center justify-center rounded-[2px] border border-[#2D313A] bg-[#1C1F24] font-mono text-[10px] text-[#D1D5DB] transition hover:bg-[#23272E] disabled:opacity-35"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-xs border border-edge bg-raised font-mono text-xs text-ink-soft transition hover:bg-hover disabled:opacity-35"
                   >
                     ]
                   </button>
                   <span
                     data-testid="brush-size-readout"
-                    className="w-10 font-mono text-[10px] tabular-nums text-[#D1D5DB]"
+                    className="w-10 font-mono text-xs tabular-nums text-ink-soft"
                   >
                     {brushRadiusPx}px
                   </span>
                 </div>
 
-                <div className="flex rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+                <div className="flex rounded-xs border border-line bg-canvas p-0.5">
                   <button
                     type="button"
                     onClick={() => {
                       setBrushHardness('soft');
                       triggerSizePreviewPulse();
                     }}
-                    className={`h-5 rounded-[2px] px-1.5 text-[10px] ${
+                    className={`h-5 rounded-xs px-1.5 text-xs ${
                       brushHardness === 'soft'
-                        ? 'bg-[#23272F] text-white'
-                        : 'text-[#9CA3AF]'
+                        ? 'bg-hover text-white'
+                        : 'text-ink-muted'
                     }`}
                   >
                     ソフト
@@ -1785,10 +1785,10 @@ export function MaskEditorCanvas({
                       setBrushHardness('hard');
                       triggerSizePreviewPulse();
                     }}
-                    className={`h-5 rounded-[2px] px-1.5 text-[10px] ${
+                    className={`h-5 rounded-xs px-1.5 text-xs ${
                       brushHardness === 'hard'
-                        ? 'bg-[#23272F] text-white'
-                        : 'text-[#9CA3AF]'
+                        ? 'bg-hover text-white'
+                        : 'text-ink-muted'
                     }`}
                   >
                     ハード
@@ -1801,7 +1801,7 @@ export function MaskEditorCanvas({
           {activeTool === 'wand' && (
             <>
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] text-[#9CA3AF]">許容値</span>
+                <span className="text-xs text-ink-muted">許容値</span>
                 <input
                   type="range"
                   min={1}
@@ -1814,27 +1814,27 @@ export function MaskEditorCanvas({
                   aria-label="自動選択の許容値"
                   className="studio-slider w-24"
                 />
-                <span className="w-7 font-mono text-[10px] tabular-nums text-[#D1D5DB]">
+                <span className="w-7 font-mono text-xs tabular-nums text-ink-soft">
                   {wandTolerance}
                 </span>
               </div>
 
-              <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-[#D1D5DB]">
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-ink-soft">
                 <input
                   type="checkbox"
                   checked={wandContiguous}
                   onChange={(e) => setWandContiguous(e.target.checked)}
-                  className="accent-[#2563EB]"
+                  className="accent-primary"
                 />
                 <span>隣接のみ</span>
               </label>
 
-              <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-[#D1D5DB]">
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-ink-soft">
                 <input
                   type="checkbox"
                   checked={antiAlias}
                   onChange={(e) => setAntiAlias(e.target.checked)}
-                  className="accent-[#2563EB]"
+                  className="accent-primary"
                 />
                 <span>境界なめらか</span>
               </label>
@@ -1844,27 +1844,27 @@ export function MaskEditorCanvas({
           {(activeTool === 'lasso' ||
             activeTool === 'poly-lasso' ||
             activeTool === 'ellipse') && (
-            <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-[#D1D5DB]">
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-ink-soft">
               <input
                 type="checkbox"
                 checked={antiAlias}
                 onChange={(e) => setAntiAlias(e.target.checked)}
-                className="accent-[#2563EB]"
+                className="accent-primary"
               />
               <span>境界なめらか</span>
             </label>
           )}
 
           {activeTool === 'poly-lasso' && polyPoints.length > 0 && (
-            <div className="flex items-center gap-1 border-l border-[#26292E] pl-2">
-              <span className="font-mono text-[10px] tabular-nums text-[#93C5FD]">
+            <div className="flex items-center gap-1 border-l border-line pl-2">
+              <span className="font-mono text-xs tabular-nums text-primary-ink">
                 頂点 {polyPoints.length}
               </span>
               <button
                 type="button"
                 disabled={polyPoints.length < 3}
                 onClick={commitPolyLasso}
-                className="inline-flex h-5 items-center gap-0.5 rounded-[2px] bg-[#2563EB] px-1.5 text-[10px] font-semibold text-white hover:bg-[#3B82F6] disabled:opacity-40"
+                className="inline-flex h-5 items-center gap-0.5 rounded-xs bg-primary px-1.5 text-xs font-semibold text-white hover:bg-primary-bright disabled:opacity-40"
               >
                 <Check className="h-2.5 w-2.5" />
                 確定
@@ -1872,7 +1872,7 @@ export function MaskEditorCanvas({
               <button
                 type="button"
                 onClick={() => setPolyPoints([])}
-                className="inline-flex h-5 items-center gap-0.5 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-1.5 text-[10px] text-[#D1D5DB] hover:bg-[#23272E]"
+                className="inline-flex h-5 items-center gap-0.5 rounded-xs border border-edge bg-raised px-1.5 text-xs text-ink-soft hover:bg-hover"
               >
                 <X className="h-2.5 w-2.5" />
                 取消
@@ -1881,7 +1881,7 @@ export function MaskEditorCanvas({
           )}
 
           {(activeTool === 'rect' || activeTool === 'ellipse') && (
-            <span className="text-[10px] text-[#9CA3AF]">
+            <span className="text-xs text-ink-muted">
               ドラッグで範囲作成（Shift押下で1:1固定）
             </span>
           )}
@@ -1889,10 +1889,10 @@ export function MaskEditorCanvas({
 
         {/* Center/Right: Live Edge Refinement + View Mode + Zoom */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-2 sm:border-r sm:border-[#26292E] sm:pr-2">
+          <div className="flex flex-wrap items-center gap-2 sm:border-r sm:border-line sm:pr-2">
             {cutoutMask.aiAlpha && (
               <div className="flex items-center gap-1">
-                <span className="text-[10px] text-[#9CA3AF]">強度</span>
+                <span className="text-xs text-ink-muted">強度</span>
                 <input
                   type="range"
                   min={5}
@@ -1904,17 +1904,17 @@ export function MaskEditorCanvas({
                       cutoutThreshold: parseInt(e.target.value, 10),
                     })
                   }
-                  aria-label="切り抜き強度"
+                  aria-label="消す強さ"
                   className="studio-slider w-14"
                 />
-                <span className="w-7 font-mono text-[10px] tabular-nums text-[#D1D5DB]">
+                <span className="w-7 font-mono text-xs tabular-nums text-ink-soft">
                   {settings.cutoutThreshold}%
                 </span>
               </div>
             )}
 
             <div className="flex items-center gap-1">
-              <span className="text-[10px] text-[#9CA3AF]">シフト</span>
+              <span className="text-xs text-ink-muted">シフト</span>
               <input
                 type="range"
                 min={-10}
@@ -1929,7 +1929,7 @@ export function MaskEditorCanvas({
                 aria-label="境界シフト"
                 className="studio-slider w-14"
               />
-              <span className="w-8 font-mono text-[10px] tabular-nums text-[#D1D5DB]">
+              <span className="w-8 font-mono text-xs tabular-nums text-ink-soft">
                 {settings.cutoutExpandPx > 0
                   ? `+${settings.cutoutExpandPx}`
                   : settings.cutoutExpandPx}
@@ -1938,7 +1938,7 @@ export function MaskEditorCanvas({
             </div>
 
             <div className="flex items-center gap-1">
-              <span className="text-[10px] text-[#9CA3AF]">ぼかし</span>
+              <span className="text-xs text-ink-muted">ぼかし</span>
               <input
                 type="range"
                 min={0}
@@ -1953,21 +1953,21 @@ export function MaskEditorCanvas({
                 aria-label="境界ぼかし"
                 className="studio-slider w-12"
               />
-              <span className="w-6 font-mono text-[10px] tabular-nums text-[#D1D5DB]">
+              <span className="w-6 font-mono text-xs tabular-nums text-ink-soft">
                 {settings.cutoutFeatherPx}px
               </span>
             </div>
           </div>
 
-          <div className="flex rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+          <div className="flex rounded-xs border border-line bg-canvas p-0.5">
             <button
               type="button"
               onClick={() => setViewMode('overlay')}
               aria-pressed={viewMode === 'overlay'}
-              className={`h-5 whitespace-nowrap rounded-[2px] px-1.5 text-[10px] ${
+              className={`h-5 whitespace-nowrap rounded-xs px-1.5 text-xs ${
                 viewMode === 'overlay'
-                  ? 'bg-[#23272F] text-white'
-                  : 'text-[#9CA3AF]'
+                  ? 'bg-hover text-white'
+                  : 'text-ink-muted'
               }`}
             >
               赤マスク重ね
@@ -1979,11 +1979,11 @@ export function MaskEditorCanvas({
                 viewMode === 'transparent' ||
                 (viewMode === 'mask-only' && settings.bgRemoveMode === 'none')
               }
-              className={`h-5 whitespace-nowrap rounded-[2px] px-1.5 text-[10px] ${
+              className={`h-5 whitespace-nowrap rounded-xs px-1.5 text-xs ${
                 viewMode === 'transparent' ||
                 (viewMode === 'mask-only' && settings.bgRemoveMode === 'none')
-                  ? 'bg-[#23272F] text-white'
-                  : 'text-[#9CA3AF]'
+                  ? 'bg-hover text-white'
+                  : 'text-ink-muted'
               }`}
             >
               {settings.bgRemoveMode !== 'none' ? '最終結果' : '透過表示'}
@@ -1994,10 +1994,10 @@ export function MaskEditorCanvas({
                 onClick={() => setViewMode('mask-only')}
                 aria-pressed={viewMode === 'mask-only'}
                 title="単色透過を除いたマスク単体の状態を表示"
-                className={`h-5 whitespace-nowrap rounded-[2px] px-1.5 text-[10px] ${
+                className={`h-5 whitespace-nowrap rounded-xs px-1.5 text-xs ${
                   viewMode === 'mask-only'
-                    ? 'bg-[#23272F] text-white'
-                    : 'text-[#9CA3AF]'
+                    ? 'bg-hover text-white'
+                    : 'text-ink-muted'
                 }`}
               >
                 マスク単体
@@ -2008,20 +2008,20 @@ export function MaskEditorCanvas({
           {settings.bgRemoveMode !== 'none' && (
             <span
               title="「残す」ブラシで塗った部分は単色透過より優先して復元されます"
-              className="hidden rounded-[2px] border border-[#059669]/40 bg-[#064E3B]/30 px-1.5 py-0.5 text-[9.5px] text-[#6EE7B7] xl:inline"
+              className="hidden rounded-xs border border-success/40 bg-success-surface/30 px-1.5 py-0.5 text-xs text-success-ink xl:inline"
             >
               残すブラシ優先
             </span>
           )}
 
-          <div className="flex items-center gap-0.5 rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+          <div className="flex items-center gap-0.5 rounded-xs border border-line bg-canvas p-0.5">
             <button
               type="button"
               onClick={() => applyZoom(zoom / 1.25)}
               disabled={zoom <= MIN_ZOOM}
               title="縮小 (-)"
               aria-label="縮小"
-              className="flex h-5 w-5 items-center justify-center rounded-[2px] text-[#9CA3AF] hover:text-white disabled:opacity-35"
+              className="flex h-5 w-5 items-center justify-center rounded-xs text-ink-muted hover:text-white disabled:opacity-35"
             >
               <ZoomOut className="h-3 w-3" />
             </button>
@@ -2029,10 +2029,10 @@ export function MaskEditorCanvas({
               type="button"
               onClick={() => applyZoom(1)}
               title="画面に合わせる (0)"
-              className={`h-5 rounded-[2px] px-1.5 font-mono text-[10px] tabular-nums ${
+              className={`h-5 rounded-xs px-1.5 font-mono text-xs tabular-nums ${
                 zoom === 1
-                  ? 'bg-[#23272F] text-white'
-                  : 'text-[#9CA3AF] hover:text-white'
+                  ? 'bg-hover text-white'
+                  : 'text-ink-muted hover:text-white'
               }`}
             >
               <span className="inline-flex items-center gap-1">
@@ -2043,10 +2043,10 @@ export function MaskEditorCanvas({
             <button
               type="button"
               onClick={() => applyZoom(2)}
-              className={`h-5 rounded-[2px] px-1.5 font-mono text-[10px] tabular-nums ${
+              className={`h-5 rounded-xs px-1.5 font-mono text-xs tabular-nums ${
                 Math.abs(zoom - 2) < 0.05
-                  ? 'bg-[#23272F] text-white'
-                  : 'text-[#9CA3AF] hover:text-white'
+                  ? 'bg-hover text-white'
+                  : 'text-ink-muted hover:text-white'
               }`}
             >
               200%
@@ -2054,10 +2054,10 @@ export function MaskEditorCanvas({
             <button
               type="button"
               onClick={() => applyZoom(4)}
-              className={`h-5 rounded-[2px] px-1.5 font-mono text-[10px] tabular-nums ${
+              className={`h-5 rounded-xs px-1.5 font-mono text-xs tabular-nums ${
                 Math.abs(zoom - 4) < 0.05
-                  ? 'bg-[#23272F] text-white'
-                  : 'text-[#9CA3AF] hover:text-white'
+                  ? 'bg-hover text-white'
+                  : 'text-ink-muted hover:text-white'
               }`}
             >
               400%
@@ -2068,11 +2068,11 @@ export function MaskEditorCanvas({
               disabled={zoom >= MAX_ZOOM}
               title="拡大 (+)"
               aria-label="拡大"
-              className="flex h-5 w-5 items-center justify-center rounded-[2px] text-[#9CA3AF] hover:text-white disabled:opacity-35"
+              className="flex h-5 w-5 items-center justify-center rounded-xs text-ink-muted hover:text-white disabled:opacity-35"
             >
               <ZoomIn className="h-3 w-3" />
             </button>
-            <span className="px-1 font-mono text-[10px] tabular-nums text-[#60A5FA]">
+            <span className="px-1 font-mono text-xs tabular-nums text-focus">
               {Math.round(zoom * 100)}%
             </span>
           </div>
@@ -2082,10 +2082,10 @@ export function MaskEditorCanvas({
       {/* Full-Workspace Zoomable Cutout Stage */}
       <div
         ref={stageAreaRef}
-        className="relative flex min-h-[280px] flex-1 flex-col items-center justify-center overflow-hidden bg-[#0D0E10] p-4"
+        className="relative flex min-h-[280px] flex-1 flex-col items-center justify-center overflow-hidden bg-canvas p-4"
       >
         <div
-          className="checker-dark relative shrink-0 border border-[#2E323C]"
+          className="checker-dark relative shrink-0 border border-edge"
           style={{
             width: displayW,
             height: displayH,
@@ -2094,7 +2094,7 @@ export function MaskEditorCanvas({
         >
           <canvas
             ref={canvasRef}
-            aria-label="切り抜き編集領域"
+            aria-label="背景を消す編集領域"
             aria-describedby="mask-tool-guidance"
             tabIndex={0}
             onPointerDown={handlePointerDown}
@@ -2143,7 +2143,7 @@ export function MaskEditorCanvas({
                           .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
                           .join(' ')}
                         fill="none"
-                        stroke="#FFFFFF"
+                        stroke="var(--color-white)"
                         strokeWidth={strokeUnit * 1.8}
                         strokeLinejoin="round"
                         strokeLinecap="round"
@@ -2176,11 +2176,11 @@ export function MaskEditorCanvas({
                         fill={
                           isStart
                             ? isNearMagStart
-                              ? '#3B82F6'
-                              : '#FFFFFF'
+                              ? 'var(--color-primary-bright)'
+                              : 'var(--color-white)'
                             : actionAccent.stroke
                         }
-                        stroke="#0D0E10"
+                        stroke="var(--color-canvas)"
                         strokeWidth={strokeUnit * 1.2}
                       />
                     );
@@ -2197,8 +2197,8 @@ export function MaskEditorCanvas({
                     cx={magSnapPt.x}
                     cy={magSnapPt.y}
                     r={strokeUnit * (magSnapPt.snapped ? 3.8 : 2.5)}
-                    fill={magSnapPt.snapped ? '#FFFFFF' : '#9CA3AF'}
-                    stroke={magSnapPt.snapped ? '#3B82F6' : '#0D0E10'}
+                    fill={magSnapPt.snapped ? 'var(--color-white)' : 'var(--color-ink-muted)'}
+                    stroke={magSnapPt.snapped ? 'var(--color-primary-bright)' : 'var(--color-canvas)'}
                     strokeWidth={strokeUnit * 1.4}
                   />
                 )}
@@ -2209,7 +2209,7 @@ export function MaskEditorCanvas({
                     .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
                     .join(' ')}
                   fill={actionAccent.fill}
-                  stroke="#FFFFFF"
+                  stroke="var(--color-white)"
                   strokeWidth={strokeUnit * 1.6}
                   strokeDasharray={`${strokeUnit * 5} ${strokeUnit * 3}`}
                 />
@@ -2250,7 +2250,7 @@ export function MaskEditorCanvas({
                       .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
                       .join(' ')}
                     fill="none"
-                    stroke="#FFFFFF"
+                    stroke="var(--color-white)"
                     strokeWidth={strokeUnit * 1.6}
                   />
                   <polyline
@@ -2278,11 +2278,11 @@ export function MaskEditorCanvas({
                       fill={
                         idx === 0
                           ? isNearPolyStart
-                            ? '#3B82F6'
-                            : '#FFFFFF'
+                            ? 'var(--color-primary-bright)'
+                            : 'var(--color-white)'
                           : actionAccent.stroke
                       }
-                      stroke="#0D0E10"
+                      stroke="var(--color-canvas)"
                       strokeWidth={strokeUnit * 1.2}
                     />
                   ))}
@@ -2298,7 +2298,7 @@ export function MaskEditorCanvas({
                     width={activeMarqueeBox.width}
                     height={activeMarqueeBox.height}
                     fill={actionAccent.fill}
-                    stroke="#FFFFFF"
+                    stroke="var(--color-white)"
                     strokeWidth={strokeUnit * 1.5}
                   />
                   <rect
@@ -2323,7 +2323,7 @@ export function MaskEditorCanvas({
                     rx={activeMarqueeBox.width * 0.5}
                     ry={activeMarqueeBox.height * 0.5}
                     fill={actionAccent.fill}
-                    stroke="#FFFFFF"
+                    stroke="var(--color-white)"
                     strokeWidth={strokeUnit * 1.5}
                   />
                   <ellipse
@@ -2358,7 +2358,7 @@ export function MaskEditorCanvas({
               />
               {previewBadgeVisible && !magDraggingRef.current && (
                 <div
-                  className="pointer-events-none absolute -translate-x-1/2 whitespace-nowrap rounded-[2px] border border-[#2D313A] bg-[#0D0E10]/90 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#F3F4F6] shadow-md"
+                  className="pointer-events-none absolute -translate-x-1/2 whitespace-nowrap rounded-xs border border-edge bg-canvas/90 px-1.5 py-0.5 font-mono text-xs tabular-nums text-ink shadow-md"
                   style={{
                     left: Math.max(28, Math.min(Math.max(28, displayW - 28), magPreviewPt.x)),
                     top: Math.max(
@@ -2463,7 +2463,7 @@ export function MaskEditorCanvas({
                 {previewBadgeVisible && !paintingRef.current && (
                   <div
                     data-testid="brush-preview-pill"
-                    className="pointer-events-none absolute -translate-x-1/2 whitespace-nowrap rounded-[2px] border border-[#2D313A] bg-[#0D0E10]/90 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#F3F4F6] shadow-md"
+                    className="pointer-events-none absolute -translate-x-1/2 whitespace-nowrap rounded-xs border border-edge bg-canvas/90 px-1.5 py-0.5 font-mono text-xs tabular-nums text-ink shadow-md"
                     style={{ left: pillLeft, top: pillTop }}
                   >
                     {brushRadiusPx}px · {brushHardness === 'soft' ? 'ソフト' : 'ハード'}
@@ -2474,9 +2474,9 @@ export function MaskEditorCanvas({
           })()}
         </div>
 
-        <div className="pointer-events-none absolute right-4 bottom-2 left-4 flex items-center justify-between gap-3 font-mono text-[10px] text-[#9CA3AF]">
+        <div className="pointer-events-none absolute right-4 bottom-2 left-4 flex items-center justify-between gap-3 font-mono text-xs text-ink-muted">
           <span id="mask-tool-guidance" className="truncate">{statusGuidance}</span>
-          <span className="hidden shrink-0 lg:inline">
+          <span className="hidden shrink-0 2xl:inline">
             G/B/L/P/W/M/E ツール · [ / ] サイズ(Shiftで大幅) · Alt 消す↔残す · ⌘+ホイール 拡大 · Space+ドラッグ 移動 · ⌘Z 戻る · Esc 完了
           </span>
         </div>

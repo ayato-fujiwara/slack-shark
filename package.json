@@ -10,9 +10,15 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "review:init": "node scripts/review/init-dir.mjs",
+    "review:collect": "node scripts/review/collect.mjs",
+    "review:analyze": "node scripts/review/analyze.mjs",
+    "review:html": "node scripts/review/build-html.mjs",
     "version": "node -e \"const fs=require('node:fs');const v=JSON.parse(fs.readFileSync('package.json','utf8')).version;fs.writeFileSync('.release-please-manifest.json',JSON.stringify({'.':v},null,2)+'\\n')\" && git add .release-please-manifest.json"
   },
   "dependencies": {
+    "@fontsource/m-plus-rounded-1c": "5.3.1",
+    "@fontsource/mochiy-pop-one": "5.3.1",
     "@imgly/background-removal": "^1.7.0",
     "ag-psd": "^28.1.0",
     "fflate": "^0.8.2",

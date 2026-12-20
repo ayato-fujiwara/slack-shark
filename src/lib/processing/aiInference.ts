@@ -32,7 +32,7 @@ export async function inferAlpha({ image, model }: AiRequest, report: Report) {
         const pct = key.startsWith('fetch:/models/') ? 5 + Math.round(45 * ratio) : 55;
         session.report?.({ label: 'AIモデルを取得中…', pct });
       } else if (key.startsWith('compute:')) {
-        session.report?.({ label: '被写体を解析・切り抜き中…', pct: 65 + current * 8 });
+        session.report?.({ label: '被写体を解析して背景を消しています…', pct: 65 + current * 8 });
       }
     },
   };

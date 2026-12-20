@@ -1,6 +1,7 @@
+import { confirmAction } from '../components/ConfirmDialog';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { triggerDownload } from '../lib/export/zipExporter';
-import { DraftConflictError, DraftStore, type Draft } from '../lib/projects/draftStore';
+import { DraftConflictError, DraftStore, type Draft, type RecentWork } from '../lib/projects/draftStore';
 import { PROJECT_EXTENSION, type Project } from '../lib/projects/project';
 
 const AUTO_KEY = 'slack-shark:autosave';
@@ -22,21 +23,26 @@ function storageMessage(error: unknown) {
 
 export function useProjectRecovery(
   project: Project | null,
+  edit: object,
   blocked: string | null,
   onSaved: () => void,
-  onRestore: (project: Project) => Promise<void>,
+  onRestore: (project: Project | (() => Promise<Project>)) => Promise<void>,
 ) {
   const [enabled, setEnabled] = useState(readPreference);
   const [checking, setChecking] = useState(enabled);
+  const [recent, setRecent] = useState<RecentWork[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  const [autoStatus, setAutoStatus] = useState<'idle' | 'pending' | 'saved' | 'error'>('idle');
+  const [autoStatus, setAutoStatus] = useState<'idle' | 'viewing' | 'pending' | 'saved' | 'error'>('idle');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [conflict, setConflict] = useState(false);
-  const resumingSource = useRef<Blob | null>(null);
+  // Loading can be cancelled or superseded. Keep each restore attached to
+  // its own File without retaining abandoned files in memory.
+  const resuming = useRef(new WeakMap<Blob, 'draft' | 'recent'>());
+  const viewingEdit = useRef<object | null>(null);
   const storeRef = useRef<DraftStore | null>(null);
   const savingRef = useRef(false);
   const saveFailed = useCallback((reason: unknown) => {
@@ -55,6 +61,7 @@ export function useProjectRecovery(
       }
       storeRef.current = store;
       setDraft(store.current);
+      setRecent(store.recent);
       setChecking(false);
     }).catch(reason => {
       if (!active) return;
@@ -73,6 +80,7 @@ export function useProjectRecovery(
       if (event.key !== AUTO_KEY || event.newValue !== 'off') return;
       // Never write a pending edit back after the user cleared the draft
       // from another tab. Re-enabling is an explicit action in each editor.
+      setRecent([]);
       setEnabled(false);
       setChecking(false);
       setDraft(null);
@@ -88,16 +96,22 @@ export function useProjectRecovery(
   // A write is only reported as successful once its whole transaction commits.
   useLayoutEffect(() => {
     const store = storeRef.current;
+    if (!enabled || !project) viewingEdit.current = null;
     if (!enabled || checking || clearing || conflict || !store || !project) return;
     setDraft(null);
     // Opening the same draft in another tab is not an edit. Do not claim a
     // new revision until settings, layers or a mask actually change.
-    const resumed = project.source === resumingSource.current;
-    resumingSource.current = null;
-    if (resumed) {
-      setAutoStatus('saved');
+    const opened = resuming.current.get(project.source);
+    if (opened) {
+      viewingEdit.current = opened === 'recent' ? edit : null;
+      resuming.current.delete(project.source);
+      setAutoStatus(viewingEdit.current ? 'viewing' : 'saved');
       return;
     }
+    // A gallery preview may coexist with a newer draft. Changing the preview
+    // theme, view or tab rebuilds the project but leaves the edit unchanged.
+    if (viewingEdit.current === edit) return;
+    viewingEdit.current = null;
     setAutoStatus('pending');
     let current = true;
     let sent = false;
@@ -120,23 +134,53 @@ export function useProjectRecovery(
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', flush);
     };
-  }, [enabled, checking, clearing, conflict, project, saveFailed]);
+  }, [enabled, checking, clearing, conflict, project, edit, saveFailed]);
+
+  const updateRecent = useCallback(async (change: Parameters<DraftStore['updateRecent']>[0]) => {
+    const store = storeRef.current;
+    if (!store || !enabled || clearing || !readPreference()) return;
+    if (conflict && typeof change !== 'string') return;
+    try {
+      const next = await store.updateRecent(change);
+      if (storeRef.current === store) setRecent(next);
+    } catch {
+      setError('最近の作品を更新できませんでした。ブラウザの空き容量をご確認ください。');
+    }
+  }, [enabled, clearing, conflict]);
+
+  const openRecent = (id: string) => {
+    const store = storeRef.current;
+    if (!store || clearing) return;
+    return onRestore(async () => {
+      const saved = await store.readRecent(id);
+      // Inspecting a past export shouldn't immediately overwrite a newer draft.
+      resuming.current.set(saved.source, 'recent');
+      return saved;
+    });
+  };
 
   const clear = async (disable: boolean) => {
     if (clearing || checking) return;
-    const question = disable
-      ? '自動保存をオフにし、このブラウザの自動保存データを削除しますか？ 編集中の内容とダウンロード済みのファイルは残ります。'
-      : 'このブラウザに自動保存した前回の編集を削除しますか？';
-    if (!window.confirm(question)) return;
+    const confirmed = await confirmAction(disable ? {
+      title: '自動保存をオフにしますか？',
+      message: 'このブラウザの自動保存データと最近の作品をすべて削除します。編集中の内容とダウンロード済みのファイルは残ります。',
+      confirmLabel: 'オフにして削除',
+    } : {
+      title: '前回の編集を削除しますか？',
+      message: 'このブラウザに自動保存した前回の編集を削除します。',
+      confirmLabel: '削除する',
+    });
+    if (!confirmed || clearing || checking) return;
     setClearing(true);
     try {
       const store = storeRef.current;
-      if (store) await store.write(null);
-      resumingSource.current = null;
+      if (store) await store.write(null, disable);
+      resuming.current = new WeakMap();
       setDraft(null);
       setAutoStatus('idle');
       setError(null);
       if (disable) {
+        setRecent([]);
         setEnabled(false);
         if (!store) setError('保存領域にアクセスできず、以前の自動保存データの削除は確認できませんでした。');
         try { localStorage.setItem(AUTO_KEY, 'off'); } catch {
@@ -204,11 +248,12 @@ export function useProjectRecovery(
   }, [project, blocked, save]);
 
   return {
+    recent, openRecent, updateRecent,
     draft, checking, enabled, clearing, conflict, toggle, autoStatus, error, notice, saving, blocked, save,
     showResume: Boolean(draft && !dismissed),
     restore: () => {
       if (!draft || clearing) return;
-      resumingSource.current = draft.project.source;
+      resuming.current.set(draft.project.source, 'draft');
       return onRestore(draft.project);
     },
     startFresh: () => setDismissed(true),

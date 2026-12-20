@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 
 test('編集中に日本語版と各版の原文リンクを確認し、範囲を変えずに戻れる', async ({ page }) => {
   await page.getByLabel('画像ファイルアップロード').setInputFiles('e2e/fixtures/opaque.png');
-  await page.getByRole('button', { name: '中央 1:1' }).click();
+  await page.getByRole('button', { name: '中央を正方形で選ぶ' }).click();
   const crop = page.getByRole('group', { name: /^トリミング範囲/ });
   await crop.press('Shift+ArrowLeft');
   const bounds = await crop.getAttribute('aria-label');

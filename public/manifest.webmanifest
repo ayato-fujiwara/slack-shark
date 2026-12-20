@@ -1,0 +1,16 @@
+{
+  "name": "Slack Shark",
+  "short_name": "Slack Shark",
+  "description": "画像や文字を使って、Slack用の動く絵文字をつくるエディタ",
+  "lang": "ja",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0D0E10",
+  "theme_color": "#0D0E10",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

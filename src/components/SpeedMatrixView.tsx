@@ -2,7 +2,6 @@ import { AlertCircle, Check, Download, Package, Sliders, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   getAnimationMeta,
-  normalizeSlackShortcode,
   SPEED_PRESETS,
   suggestEmojiName,
 } from '../lib/animations/registry';
@@ -11,6 +10,8 @@ import {
   prepareThumbnailSprite,
 } from '../lib/animations/thumbnailPreview';
 import { encodeGifBatch, encodeGifPreview, yieldToUiFrame } from '../lib/export/gifBatch';
+import { findFrameIndexAtTimeMs } from '../lib/export/gifDecoder';
+import { ORIGINAL_SPEEDS, originalTimeline } from '../lib/export/originalSpeed';
 import { outputProblem } from '../lib/export/outputCheck';
 import { createZipBlob, triggerDownload } from '../lib/export/zipExporter';
 import type { PreparedSource } from '../lib/processing/preprocess';
@@ -25,18 +26,30 @@ import type {
 interface SpeedMatrixViewProps {
   media: LoadedMedia;
   prepared: PreparedSource;
+  stillPrepared: PreparedSource;
+  selectedIds: string[];
+  onChangeSelectedIds: (ids: string[]) => void;
+  compareOriginal: boolean;
+  onChangeCompareOriginal: (enabled: boolean) => void;
+  onPickOriginalSpeed: (speed: number) => void;
   processing: boolean;
   onBusyChange: (busy: boolean) => void;
   settings: EditorSettings;
   previewTheme: PreviewTheme;
   onChangeTheme: (theme: PreviewTheme) => void;
   onPickSpeed: (durationSec: number) => void;
-  onExportComplete?: (info: ExportCompleteInfo) => void;
+  onExportComplete?: (info: ExportCompleteInfo, variant?: { settings: EditorSettings; thumbnail: Blob }) => void;
 }
 
 export function SpeedMatrixView({
   media,
-  prepared,
+  prepared: originalSource,
+  stillPrepared,
+  selectedIds,
+  onChangeSelectedIds,
+  compareOriginal,
+  onChangeCompareOriginal,
+  onPickOriginalSpeed,
   processing,
   onBusyChange,
   settings,
@@ -45,9 +58,6 @@ export function SpeedMatrixView({
   onPickSpeed,
   onExportComplete,
 }: SpeedMatrixViewProps) {
-  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
-    SPEED_PRESETS.map((s) => s.id),
-  );
   const [busyId, setBusyId] = useState<string | null>(null);
   const [zipBusy, setZipBusy] = useState(false);
   const [zipProgress, setZipProgress] = useState<{
@@ -60,7 +70,12 @@ export function SpeedMatrixView({
   const canvas128Ref = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const canvas32Ref = useRef<Map<string, HTMLCanvasElement>>(new Map());
 
-  const isSourceEmpty = Boolean(prepared.bbox.isEmpty);
+  const canCompareOriginal = settings.animation === 'original' && !!originalSource.frames?.length;
+  const original = canCompareOriginal && compareOriginal;
+  // The rotation in this view must use the same bounds and pivot as the
+  // editor after applying it, not the union of every pose in the GIF.
+  const prepared = original ? originalSource : stillPrepared;
+  const isSourceEmpty = !!prepared.bbox.isEmpty && !settings.stamp?.text.trim();
   const busy = busyId !== null || zipBusy;
   const disabled = processing || busy || isSourceEmpty;
 
@@ -76,10 +91,31 @@ export function SpeedMatrixView({
   }, [busy, onBusyChange]);
 
   const targetAnim: AnimationId =
-    settings.animation === 'static' || settings.animation === 'original'
+    settings.animation === 'static' || (settings.animation === 'original' && !original)
       ? 'spin'
       : settings.animation;
   const meta = getAnimationMeta(targetAnim);
+  const variants = useMemo(() => SPEED_PRESETS.map((preset, i) => {
+    const speed = ORIGINAL_SPEEDS[i];
+    const timeline = original && prepared.frameDelaysMs
+      ? originalTimeline(prepared.frameDelaysMs, speed)
+      : null;
+    const durationMs = timeline
+      ? timeline.delaysMs.reduce((sum, ms) => sum + ms, 0)
+      : preset.durationSec * 1000;
+    const job = {
+      ...settings,
+      animation: targetAnim,
+      ...(original ? { originalSpeed: speed } : { durationSec: preset.durationSec }),
+    };
+    job.emojiName = suggestEmojiName(media.baseName, job, media);
+    return {
+      ...preset,
+      label: original ? `${speed}×` : preset.label,
+      tag: original ? `${(durationMs / 1000).toFixed(2)}秒` : preset.tag,
+      durationMs, speed, timeline, job,
+    };
+  }), [original, prepared.frameDelaysMs, settings, targetAnim, media]);
   const [hiResDetail, setHiResDetail] = useState<{
     base: PreparedSource;
     sprite: ReturnType<typeof prepareThumbnailSprite>;
@@ -110,53 +146,52 @@ export function SpeedMatrixView({
   useEffect(() => {
     let rafId = 0;
     const start = performance.now();
-    let lastPaint = 0;
+    let lastPaint = -Infinity;
+    const lastIndices = new Map<string, number>();
 
     const tick = (now: number) => {
-      if (now - lastPaint >= 30) {
-        lastPaint = now;
-        for (const sp of SPEED_PRESETS) {
-          const durMs = sp.durationSec * 1000;
-          const p = ((now - start) % durMs) / durMs;
+      const refresh = now - lastPaint >= 30;
+      if (refresh) lastPaint = now;
+      if (original || refresh) {
+        for (const sp of variants) {
+          const elapsed = (now - start) % sp.durationMs;
+          const p = elapsed / sp.durationMs;
+          let active = sprite;
+          if (sp.timeline && prepared.frames) {
+            const { indices, delaysMs } = sp.timeline;
+            const index = indices[findFrameIndexAtTimeMs(delaysMs, elapsed)];
+            if (lastIndices.get(sp.id) === index && !(refresh && settings.originalEffects?.length)) continue;
+            lastIndices.set(sp.id, index);
+            active = prepared.frames[index];
+          }
 
           const c128 = canvas128Ref.current.get(sp.id);
           if (c128) {
             const ctx = c128.getContext('2d');
-            if (ctx) drawMotionTileFrame(ctx, 128, sprite, targetAnim, p, settings);
+            if (ctx) drawMotionTileFrame(ctx, 128, active, targetAnim, p, sp.job);
           }
 
           const c32 = canvas32Ref.current.get(sp.id);
           if (c32) {
             const ctx = c32.getContext('2d');
-            if (ctx) drawMotionTileFrame(ctx, 32, sprite, targetAnim, p, settings);
+            if (ctx) drawMotionTileFrame(ctx, 32, active, targetAnim, p, sp.job);
           }
         }
       }
       rafId = requestAnimationFrame(tick);
     };
 
-    tick(performance.now() + 50);
+    tick(start);
     return () => cancelAnimationFrame(rafId);
-  }, [sprite, targetAnim, settings]);
+  }, [sprite, targetAnim, variants, original, prepared.frames, settings.originalEffects]);
 
   const toggleSelect = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    onChangeSelectedIds(
+      selectedIds.includes(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id],
     );
   };
 
-  const buildPresetName = (durationSec: number) =>
-    suggestEmojiName(
-      media.baseName || 'custom_emoji',
-      {
-        ...settings,
-        animation: targetAnim,
-        durationSec,
-      },
-      media,
-    );
-
-  const downloadOne = async (durationSec: number, id: string) => {
+  const downloadOne = async (job: EditorSettings, id: string) => {
     if (pending.current || disabled) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -165,13 +200,7 @@ export function SpeedMatrixView({
     try {
       await yieldToUiFrame();
       if (controller.signal.aborted) return;
-      const shortcode = normalizeSlackShortcode(buildPresetName(durationSec));
-      const res = await encodeGifPreview(prepared, {
-        ...settings,
-        animation: targetAnim,
-        durationSec,
-        emojiName: shortcode,
-      }, controller.signal);
+      const res = await encodeGifPreview(prepared, job, controller.signal);
       const problem = outputProblem(res);
       if (problem) {
         URL.revokeObjectURL(res.url);
@@ -183,12 +212,12 @@ export function SpeedMatrixView({
       onExportComplete?.({
         kind: 'gif',
         fileName: res.fileName,
-        shortcode,
-      });
+        shortcode: job.emojiName,
+      }, { settings: job, thumbnail: res.blob });
     } catch (err) {
       if (controller.signal.aborted) return;
       setExportError(
-        err instanceof Error ? err.message : 'GIFの書き出しに失敗しました。',
+        err instanceof Error ? err.message : 'GIFの保存に失敗しました。',
       );
     } finally {
       pending.current = null;
@@ -197,7 +226,7 @@ export function SpeedMatrixView({
   };
 
   const downloadZip = async () => {
-    const chosen = SPEED_PRESETS.filter((s) => selectedIds.includes(s.id));
+    const chosen = variants.filter((s) => selectedIds.includes(s.id));
     if (chosen.length === 0 || pending.current || disabled) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -206,12 +235,7 @@ export function SpeedMatrixView({
     setZipProgress({ current: 0, total: chosen.length });
     try {
       const base = media.baseName || 'custom_emoji';
-      const jobs = chosen.map(sp => ({
-        ...settings,
-        animation: targetAnim,
-        durationSec: sp.durationSec,
-        emojiName: buildPresetName(sp.durationSec),
-      }));
+      const jobs = chosen.map(sp => sp.job);
       const entries = await encodeGifBatch(prepared, jobs, controller.signal, current =>
         setZipProgress({ current, total: jobs.length }),
       );
@@ -222,11 +246,12 @@ export function SpeedMatrixView({
       onExportComplete?.({
         kind: 'zip',
         fileName: zipFileName,
+        blob,
       });
     } catch (err) {
       if (controller.signal.aborted) return;
       setExportError(
-        err instanceof Error ? err.message : 'ZIPの書き出しに失敗しました。',
+        err instanceof Error ? err.message : 'ZIPの保存に失敗しました。',
       );
     } finally {
       pending.current = null;
@@ -237,31 +262,52 @@ export function SpeedMatrixView({
 
   const stageBgClass =
     previewTheme === 'light'
-      ? 'bg-[#FFFFFF] border-[#D1D5DB]'
+      ? 'bg-white border-ink-soft'
       : previewTheme === 'checker'
-        ? 'checker-dark border-[#2D313A]'
-        : 'bg-[#1A1D21] border-[#2D313A]';
+        ? 'checker-dark border-edge'
+        : 'bg-slack-dark border-edge';
 
   return (
-    <div className="flex-1 overflow-y-auto bg-[#0D0E10] p-4">
+    <div className="flex-1 overflow-y-auto bg-canvas p-4">
       <div className="mx-auto max-w-6xl space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border border-[#26292E] bg-[#141619] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-line bg-panel px-4 py-3">
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-[#F3F4F6]">
-                速度比較マトリクス（6段階）
+              <span className="text-xs font-bold text-ink">
+                6段階の速度を見比べる
               </span>
-              <span className="rounded-[2px] bg-[#1E2532] px-1.5 py-0.5 font-mono text-[10px] text-[#93C5FD]">
+              <span className="rounded-xs bg-primary-surface px-1.5 py-0.5 font-mono text-xs text-primary-ink">
                 {meta.label}
               </span>
             </div>
-            <p className="mt-0.5 text-[11px] text-[#9CA3AF]">
-              3.00秒（超ゆったり）〜 0.24秒（超高速）を 128×128 と Slack実寸 32×32 で同時比較
+            <p className="mt-0.5 text-xs text-ink-muted">
+              {original ? '元GIFの選択区間を 0.5× 〜 2×' : '3.00秒（超ゆったり）〜 0.24秒（超高速）'} で比較 · 128×128 と Slack実寸 32×32
             </p>
+            {canCompareOriginal && (
+              <div className="mt-2 inline-flex gap-1" role="group" aria-label="比較する動き">
+                {[false, true].map(enabled => (
+                  <button
+                    key={String(enabled)}
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={original === enabled}
+                    onClick={() => {
+                      setExportError(null);
+                      onChangeCompareOriginal(enabled);
+                    }}
+                    className={`rounded-xs border px-2 py-1.5 text-xs font-medium ${original === enabled
+                      ? 'border-primary-bright bg-primary-surface text-primary-ink'
+                      : 'border-edge bg-canvas text-ink-soft hover:bg-hover'}`}
+                  >
+                    {enabled ? '元GIFの再生速度' : '選択コマを回転'}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+            <div className="flex rounded-xs border border-line bg-canvas p-0.5">
               {(
                 [
                   { id: 'dark', label: 'Dark' },
@@ -273,10 +319,10 @@ export function SpeedMatrixView({
                   key={t.id}
                   type="button"
                   onClick={() => onChangeTheme(t.id)}
-                  className={`h-6 rounded-[2px] px-2.5 text-[11px] font-medium ${
+                  className={`h-6 rounded-xs px-2.5 text-xs font-medium ${
                     previewTheme === t.id
-                      ? 'bg-[#23272F] text-white'
-                      : 'text-[#9CA3AF] hover:text-[#E5E7EB]'
+                      ? 'bg-hover text-white'
+                      : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   {t.label}
@@ -288,13 +334,13 @@ export function SpeedMatrixView({
               type="button"
               disabled={busy}
               onClick={() =>
-                setSelectedIds(
+                onChangeSelectedIds(
                   selectedIds.length === SPEED_PRESETS.length
                     ? []
                     : SPEED_PRESETS.map((s) => s.id),
                 )
               }
-              className="h-7 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2.5 text-[11px] font-medium text-[#D1D5DB] hover:bg-[#23272E]"
+              className="h-7 rounded-xs border border-edge bg-raised px-2.5 text-xs font-medium text-ink-soft hover:bg-hover"
             >
               {selectedIds.length === SPEED_PRESETS.length ? '全解除' : '全選択'}
             </button>
@@ -303,14 +349,14 @@ export function SpeedMatrixView({
               type="button"
               onClick={downloadZip}
               disabled={selectedIds.length === 0 || disabled}
-              className="inline-flex h-7 items-center gap-1.5 rounded-[2px] bg-[#2563EB] px-3 text-[11px] font-semibold text-white hover:bg-[#3B82F6] disabled:opacity-40"
+              className="inline-flex h-7 items-center gap-1.5 rounded-xs bg-primary px-3 text-xs font-semibold text-white hover:bg-primary-bright disabled:opacity-40"
             >
               <Package className="h-3.5 w-3.5" />
               {zipBusy && zipProgress
                 ? `ZIP生成中 (${zipProgress.current}/${zipProgress.total})…`
                 : zipBusy
                   ? 'ZIP生成中…'
-                  : `選択 (${selectedIds.length}) をZIP書き出し`}
+                  : `選択 (${selectedIds.length}) をZIP保存`}
             </button>
 
             {zipBusy && (
@@ -319,7 +365,7 @@ export function SpeedMatrixView({
                 onClick={() => {
                   pending.current?.abort();
                 }}
-                className="h-7 rounded-[2px] border border-[#7F1D1D] bg-[#2A1215] px-2.5 text-[11px] font-medium text-[#FCA5A5] hover:bg-[#451A1F]"
+                className="h-7 rounded-xs border border-danger-edge bg-danger-surface px-2.5 text-xs font-medium text-danger-ink hover:bg-danger-surface"
               >
                 中止
               </button>
@@ -330,13 +376,13 @@ export function SpeedMatrixView({
         {(exportError || isSourceEmpty) && (
           <div
             role="alert"
-            className="flex items-center justify-between gap-2 border border-[#7F1D1D] bg-[#2A1215] px-3 py-2 text-xs text-[#FCA5A5]"
+            className="flex items-center justify-between gap-2 border border-danger-edge bg-danger-surface px-3 py-2 text-xs text-danger-ink"
           >
             <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 text-[#F87171]" />
+              <AlertCircle className="h-4 w-4 shrink-0 text-danger" />
               <span>
                 {exportError ??
-                  '可視ピクセルが空のため書き出しできません。エディタで透過設定やレイヤー表示を確認してください。'}
+                  '可視ピクセルが空のため保存できません。エディタで透過設定やレイヤー表示を確認してください。'}
               </span>
             </div>
             {exportError && (
@@ -344,7 +390,7 @@ export function SpeedMatrixView({
                 type="button"
                 onClick={() => setExportError(null)}
                 aria-label="エラーを閉じる"
-                className="inline-flex h-5 w-5 items-center justify-center rounded-[2px] text-[#FCA5A5] hover:bg-[#451A1F]"
+                className="inline-flex h-5 w-5 items-center justify-center rounded-xs text-danger-ink hover:bg-danger-surface"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -353,23 +399,27 @@ export function SpeedMatrixView({
         )}
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {SPEED_PRESETS.map((sp) => {
+          {variants.map((sp) => {
             const checked = selectedIds.includes(sp.id);
-            const active = Math.abs(settings.durationSec - sp.durationSec) < 0.015;
-            const presetShortcode = buildPresetName(sp.durationSec);
+            const active = original
+              ? (settings.originalSpeed ?? 1) === sp.speed
+              : Math.abs(settings.durationSec - sp.durationSec) < 0.015;
+            const presetShortcode = sp.job.emojiName;
             return (
               <div
                 key={sp.id}
-                className={`border bg-[#141619] p-3.5 ${
-                  active ? 'border-[#3B82F6]' : 'border-[#26292E]'
+                role="group"
+                aria-label={`${meta.label} ${sp.label}`}
+                className={`border bg-panel p-3.5 ${
+                  active ? 'border-primary-bright' : 'border-line'
                 }`}
               >
                 <div className="mb-3 flex items-center justify-between">
                   <div className="flex items-baseline gap-2">
-                    <span className="text-xs font-bold text-[#F3F4F6]">
+                    <span className="text-xs font-bold text-ink">
                       {sp.label}
                     </span>
-                    <span className="font-mono text-[11px] tabular-nums text-[#60A5FA]">
+                    <span className="font-mono text-xs tabular-nums text-focus">
                       {sp.tag}/周
                     </span>
                   </div>
@@ -379,10 +429,10 @@ export function SpeedMatrixView({
                     disabled={busy}
                     aria-pressed={checked}
                     aria-label={`${sp.label} をZIP対象に選択`}
-                    className={`flex h-5 w-5 items-center justify-center rounded-[2px] border ${
+                    className={`flex h-5 w-5 items-center justify-center rounded-xs border ${
                       checked
-                        ? 'border-[#3B82F6] bg-[#2563EB] text-white'
-                        : 'border-[#323640] bg-[#0D0E10] text-transparent'
+                        ? 'border-primary-bright bg-primary text-white'
+                        : 'border-edge bg-canvas text-transparent'
                     }`}
                   >
                     <Check className="h-3 w-3" />
@@ -404,7 +454,7 @@ export function SpeedMatrixView({
                         className="h-32 w-32"
                       />
                     </div>
-                    <span className="font-mono text-[10px] text-[#9CA3AF]">
+                    <span className="font-mono text-xs text-ink-muted">
                       128×128
                     </span>
                   </div>
@@ -423,30 +473,31 @@ export function SpeedMatrixView({
                         className="h-8 w-8"
                       />
                     </div>
-                    <span className="font-mono text-[10px] text-[#9CA3AF]">
+                    <span className="font-mono text-xs text-ink-muted">
                       32px
                     </span>
                   </div>
                 </div>
 
-                <div className="mt-2 truncate border border-[#22252B] bg-[#0D0E10] px-2 py-1 font-mono text-[10px] text-[#9CA3AF]" title={`:${presetShortcode}:`}>
+                <div className="mt-2 truncate border border-hover bg-canvas px-2 py-1 font-mono text-xs text-ink-muted" title={`:${presetShortcode}:`}>
                   :{presetShortcode}:
                 </div>
 
-                <div className="mt-2.5 flex gap-2 border-t border-[#26292E] pt-2.5">
+                <div className="mt-2.5 flex gap-2 border-t border-line pt-2.5">
                   <button
                     type="button"
-                    onClick={() => onPickSpeed(sp.durationSec)}
-                    className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] text-[11px] font-medium text-[#E5E7EB] hover:bg-[#23272E]"
+                    disabled={busy}
+                    onClick={() => original ? onPickOriginalSpeed(sp.speed) : onPickSpeed(sp.durationSec)}
+                    className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-xs border border-edge bg-raised text-xs font-medium text-ink hover:bg-hover"
                   >
-                    <Sliders className="h-3 w-3 text-[#9CA3AF]" />
+                    <Sliders className="h-3 w-3 text-ink-muted" />
                     この速度を適用
                   </button>
                   <button
                     type="button"
-                    onClick={() => downloadOne(sp.durationSec, sp.id)}
+                    onClick={() => downloadOne(sp.job, sp.id)}
                     disabled={disabled}
-                    className="inline-flex h-7 items-center gap-1 rounded-[2px] bg-[#2563EB] px-3 text-[11px] font-semibold text-white hover:bg-[#3B82F6] disabled:opacity-40"
+                    className="inline-flex h-7 items-center gap-1 rounded-xs bg-primary px-3 text-xs font-semibold text-white hover:bg-primary-bright disabled:opacity-40"
                   >
                     <Download className="h-3 w-3" />
                     GIF

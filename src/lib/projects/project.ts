@@ -1,4 +1,4 @@
-import type { CutoutMaskData, EditorSettings, PreviewTheme, StudioMedia, StudioTab } from '../../types/emoji';
+import type { CutoutMaskData, EditorSettings, EmojiPack, PreviewTheme, StudioMedia, StudioTab } from '../../types/emoji';
 
 export const PROJECT_EXTENSION = '.slackshark';
 
@@ -6,6 +6,10 @@ export interface EditorState {
   settings: EditorSettings;
   isCustomEmojiName: boolean;
   hasCustomDuration: boolean;
+  pack?: EmojiPack;
+  speedIds?: string[];
+  originalSpeedIds?: string[];
+  compareOriginal?: boolean;
   activeTab: StudioTab;
   previewTheme: PreviewTheme;
   sourceView: 'live' | 'encoded';
@@ -14,6 +18,7 @@ export interface EditorState {
 
 export interface ProjectHeader extends EditorState {
   version: 1;
+  textOnly?: boolean;
   fileName: string;
   baseName: string;
   type: string;
@@ -52,7 +57,7 @@ export function captureProject(media: StudioMedia, state: EditorState, mask: Blo
   const { sourceFile, fileName, baseName, width, height } = media;
   return {
     header: {
-      ...state, version: 1, fileName, baseName, width, height,
+      ...state, textOnly: media.textOnly, version: 1, fileName, baseName, width, height,
       type: sourceFile.type,
       sourceBytes: sourceFile.size,
       page: media.currentPage ?? 0,

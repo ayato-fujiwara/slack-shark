@@ -23,7 +23,7 @@ export const ANIMATION_CATEGORIES: { id: AnimationCategory; label: string }[] = 
   { id: 'static', label: '静止画' },
   { id: 'rotation', label: '回転' },
   { id: 'reaction', label: 'リアクション' },
-  { id: 'emotion', label: 'モーション' },
+  { id: 'emotion', label: '感情' },
   { id: 'effect', label: 'エフェクト' },
 ];
 
@@ -124,7 +124,7 @@ export const ANIMATION_PRESETS: AnimationPresetMeta[] = [
     label: 'うなずき',
     shortDesc: '縦うなずき',
     category: 'reaction',
-    defaultDurationSec: 0.7,
+    defaultDurationSec: 1.2,
     supportsDirection: false,
     supportsIntensity: true,
     needsPerFramePalette: false,
@@ -396,6 +396,10 @@ export type EmojiNamingParameters = Pick<
   EditorSettings,
   | 'animation'
   | 'durationSec'
+  | 'originalSpeed'
+  | 'originalStart'
+  | 'originalEnd'
+  | 'originalEffects'
   | 'direction'
   | 'intensity'
   | 'easing'
@@ -451,6 +455,14 @@ export function suggestEmojiName(
     tokens.push('static');
   } else if (params.animation === 'original') {
     tokens.push('orig');
+    const last = (media?.frames?.length ?? 1) - 1;
+    const start = params.originalStart ?? 0;
+    const end = params.originalEnd ?? last;
+    if (start > 0 || end < last) tokens.push(`f${start + 1}-${end + 1}`);
+    if (params.originalSpeed && params.originalSpeed !== 1) {
+      tokens.push(`${params.originalSpeed}x`);
+    }
+    if (params.originalEffects?.length) tokens.push(...params.originalEffects);
   } else {
     tokens.push(params.animation);
 

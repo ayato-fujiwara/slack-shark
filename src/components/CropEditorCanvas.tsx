@@ -382,52 +382,52 @@ export function CropEditorCanvas({
     manualRect !== null && (detecting || aspectMode !== 'free' || draftDirty);
 
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#0D0E10]">
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
       {/* Crop Editor Toolbar */}
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#26292E] bg-[#141619] px-3 py-1.5 text-[11px]">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-3 py-1.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 pr-1">
-            <Crop className="h-3.5 w-3.5 text-[#3B82F6]" />
-            <span className="font-semibold text-[#F3F4F6]">
+            <Crop className="h-3.5 w-3.5 text-primary-bright" />
+            <span className="font-semibold text-ink">
               {isInitialCrop ? '読み込んだ画像のトリミング' : 'トリミング範囲の編集'}
             </span>
           </div>
 
-          <div className="flex rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+          <div className="flex rounded-xs border border-line bg-canvas p-0.5">
             <button
               type="button"
               onClick={() => handleSelectAspect('free')}
               aria-pressed={aspectMode === 'free'}
-              className={`h-6 rounded-[2px] px-2.5 text-[11px] font-medium transition ${
+              className={`h-6 rounded-xs px-2.5 text-xs font-medium transition ${
                 aspectMode === 'free'
-                  ? 'bg-[#2563EB] text-white'
-                  : 'text-[#9CA3AF] hover:text-white'
+                  ? 'bg-primary text-white'
+                  : 'text-ink-muted hover:text-white'
               }`}
             >
-              自由比率
+              比率は自由
             </button>
             <button
               type="button"
               onClick={() => handleSelectAspect('1:1')}
               aria-pressed={aspectMode === '1:1'}
-              className={`h-6 rounded-[2px] px-2.5 text-[11px] font-medium transition ${
+              className={`h-6 rounded-xs px-2.5 text-xs font-medium transition ${
                 aspectMode === '1:1'
-                  ? 'bg-[#2563EB] text-white'
-                  : 'text-[#9CA3AF] hover:text-white'
+                  ? 'bg-primary text-white'
+                  : 'text-ink-muted hover:text-white'
               }`}
             >
-              1:1 正方形
+              正方形に固定
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 sm:border-l sm:border-[#26292E] sm:pl-2">
+          <div className="flex flex-wrap items-center gap-1 sm:border-l sm:border-line sm:pl-2">
             <button
               type="button"
               onClick={handleSelectCenterSquare}
-              className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[10px] font-medium text-[#D1D5DB] transition hover:border-[#414754] hover:bg-[#23272E]"
+              className="inline-flex h-6 items-center gap-1 rounded-xs border border-edge bg-raised px-2 text-xs font-medium text-ink-soft transition hover:border-edge-strong hover:bg-hover"
             >
-              <Square className="h-3 w-3 text-[#9CA3AF]" />
-              中央 1:1
+              <Square className="h-3 w-3 text-ink-muted" />
+              中央を正方形で選ぶ
             </button>
             {hasAutoCrop && (
               <button
@@ -435,9 +435,9 @@ export function CropEditorCanvas({
                 onClick={handleRestoreAutoCrop}
                 disabled={!canRestoreAutoCrop}
                 title="被写体を自動認識した範囲に戻す"
-                className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[10px] font-medium text-[#D1D5DB] transition hover:border-[#414754] hover:bg-[#23272E] disabled:opacity-40"
+                className="inline-flex h-6 items-center gap-1 rounded-xs border border-edge bg-raised px-2 text-xs font-medium text-ink-soft transition hover:border-edge-strong hover:bg-hover disabled:opacity-40"
               >
-                <Scan className="h-3 w-3 text-[#9CA3AF]" />
+                <Scan className="h-3 w-3 text-ink-muted" />
                 自動認識に戻す
               </button>
             )}
@@ -446,26 +446,26 @@ export function CropEditorCanvas({
               onClick={handleSelectFullImage}
               disabled={fullSelected}
               title="画像全体を選択"
-              className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[10px] font-medium text-[#D1D5DB] transition hover:border-[#414754] hover:bg-[#23272E] disabled:opacity-40"
+              className="inline-flex h-6 items-center gap-1 rounded-xs border border-edge bg-raised px-2 text-xs font-medium text-ink-soft transition hover:border-edge-strong hover:bg-hover disabled:opacity-40"
             >
-              <Maximize2 className="h-3 w-3 text-[#9CA3AF]" />
-              範囲リセット
+              <Maximize2 className="h-3 w-3 text-ink-muted" />
+              全体を選び直す
             </button>
           </div>
 
           {media.pageCount && media.pageCount > 1 && onSelectPdfPage && (
-            <div className="flex max-h-20 flex-wrap items-center gap-1 overflow-y-auto sm:border-l sm:border-[#26292E] sm:pl-2">
-              <span className="text-[10px] text-[#9CA3AF]">アートボード</span>
+            <div className="flex max-h-20 flex-wrap items-center gap-1 overflow-y-auto sm:border-l sm:border-line sm:pl-2">
+              <span className="text-xs text-ink-muted">アートボード</span>
               {Array.from({ length: media.pageCount }, (_, i) => (
                 <button
                   key={i}
                   type="button"
                   onClick={() => onSelectPdfPage(i)}
                   aria-pressed={(media.currentPage ?? 0) === i}
-                  className={`h-6 rounded-[2px] border px-1.5 font-mono text-[10px] ${
+                  className={`h-6 rounded-xs border px-1.5 font-mono text-xs ${
                     (media.currentPage ?? 0) === i
-                      ? 'border-[#3B82F6] bg-[#2563EB] text-white'
-                      : 'border-[#2A2E37] bg-[#0D0E10] text-[#9CA3AF]'
+                      ? 'border-primary-bright bg-primary text-white'
+                      : 'border-edge bg-canvas text-ink-muted'
                   }`}
                 >
                   P.{i + 1}
@@ -474,14 +474,14 @@ export function CropEditorCanvas({
             </div>
           )}
 
-          <span className="hidden border-l border-[#26292E] pl-2 font-mono text-[10px] tabular-nums text-[#9CA3AF] md:inline">
+          <span className="hidden border-l border-line pl-2 font-mono text-xs tabular-nums text-ink-muted md:inline">
             選択 {draftRect.width}×{draftRect.height} px
-            <span className="ml-1.5 text-[#9CA3AF]">
+            <span className="ml-1.5 text-ink-muted">
               (元画像 {imgW}×{imgH})
             </span>
           </span>
           {detecting && (
-            <span role="status" className="text-[10px] text-[#9CA3AF]">顔を検出中…</span>
+            <span role="status" className="text-xs text-ink-muted">顔を検出中…</span>
           )}
         </div>
 
@@ -489,14 +489,14 @@ export function CropEditorCanvas({
           <button
             type="button"
             onClick={onSkipOrCancel}
-            className="inline-flex h-7 items-center whitespace-nowrap rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-3 text-[11px] font-medium text-[#D1D5DB] transition hover:border-[#414754] hover:bg-[#23272E]"
+            className="inline-flex h-7 items-center whitespace-nowrap rounded-xs border border-edge bg-raised px-3 text-xs font-medium text-ink-soft transition hover:border-edge-strong hover:bg-hover"
           >
             {isInitialCrop ? '全体を使う' : 'キャンセル'}
           </button>
           <button
             type="button"
             onClick={() => onApplyCrop(draftRect)}
-            className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-[2px] bg-[#2563EB] px-3.5 text-[11px] font-semibold text-white transition hover:bg-[#3B82F6]"
+            className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-xs bg-primary px-3.5 text-xs font-semibold text-white transition hover:bg-primary-bright"
           >
             <Check className="h-3.5 w-3.5" />
             この範囲で決定
@@ -507,7 +507,7 @@ export function CropEditorCanvas({
       {/* Interactive Source Crop Stage */}
       <div
         ref={stageAreaRef}
-        className="relative flex min-h-[280px] flex-1 flex-col items-center justify-center overflow-hidden bg-[#0D0E10] p-4"
+        className="relative flex min-h-[280px] flex-1 flex-col items-center justify-center overflow-hidden bg-canvas p-4"
       >
         <div
           ref={imageBoxRef}
@@ -516,7 +516,7 @@ export function CropEditorCanvas({
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           style={{ width: displayW, height: displayH }}
-          className={`checker-dark relative select-none touch-none border border-[#2E323C] ${
+          className={`checker-dark relative select-none touch-none border border-edge ${
             fullSelected ? 'cursor-crosshair' : ''
           }`}
         >
@@ -528,19 +528,19 @@ export function CropEditorCanvas({
           {/* 4-region dark outside matte */}
           {topPct > 0 && (
             <div
-              className="pointer-events-none absolute right-0 left-0 top-0 bg-[#07080A]/72"
+              className="pointer-events-none absolute right-0 left-0 top-0 bg-canvas/72"
               style={{ height: `${topPct}%` }}
             />
           )}
           {bottomStartPct < 100 && (
             <div
-              className="pointer-events-none absolute right-0 bottom-0 left-0 bg-[#07080A]/72"
+              className="pointer-events-none absolute right-0 bottom-0 left-0 bg-canvas/72"
               style={{ top: `${bottomStartPct}%` }}
             />
           )}
           {leftPct > 0 && (
             <div
-              className="pointer-events-none absolute left-0 bg-[#07080A]/72"
+              className="pointer-events-none absolute left-0 bg-canvas/72"
               style={{
                 top: `${topPct}%`,
                 height: `${heightPct}%`,
@@ -550,7 +550,7 @@ export function CropEditorCanvas({
           )}
           {rightStartPct < 100 && (
             <div
-              className="pointer-events-none absolute right-0 bg-[#07080A]/72"
+              className="pointer-events-none absolute right-0 bg-canvas/72"
               style={{
                 top: `${topPct}%`,
                 height: `${heightPct}%`,
@@ -598,7 +598,7 @@ export function CropEditorCanvas({
               width: `${widthPct}%`,
               height: `${heightPct}%`,
             }}
-            className={`absolute border border-[#3B82F6] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.45)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA] ${
+            className={`absolute border border-primary-bright shadow-[inset_0_0_0_1px_rgba(255,255,255,0.45)] focus:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
               fullSelected
                 ? 'cursor-crosshair'
                 : isDragging
@@ -621,17 +621,17 @@ export function CropEditorCanvas({
                 style={{ left: `${h.leftPct}%`, top: `${h.topPct}%` }}
                 className={`absolute flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center ${h.cursorClass}`}
               >
-                <span className="block h-2 w-2 rounded-[1px] border border-[#0D0E10] bg-white shadow-[0_0_0_1px_#3B82F6]" />
+                <span className="block h-2 w-2 rounded-xs border border-canvas bg-white shadow-[0_0_0_1px_var(--color-primary-bright)]" />
               </div>
             ))}
           </div>
         </div>
 
         {/* Bottom HUD */}
-        <div className="mt-3 flex w-full max-w-2xl flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-[#9CA3AF]">
+        <div className="mt-3 flex w-full max-w-2xl flex-wrap items-center justify-between gap-2 font-mono text-xs text-ink-muted">
           <span className="tabular-nums">
-            X:{draftRect.x} Y:{draftRect.y} · {draftRect.width}×{draftRect.height} PX
-            {aspectMode === '1:1' ? ' · 1:1 LOCKED' : ' · FREE RATIO'}
+            X {draftRect.x} / Y {draftRect.y} · {draftRect.width}×{draftRect.height}px
+            {aspectMode === '1:1' ? ' · 正方形に固定' : ' · 比率は自由'}
           </span>
           <span>
             ドラッグ / 矢印キーで移動・Alt+矢印で拡縮 / Shift: 1:1 / Enter: 決定 / Esc:{' '}

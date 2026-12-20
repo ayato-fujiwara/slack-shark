@@ -1,3 +1,4 @@
+import { suggestOutline } from '../processing/edgeContrast';
 import type { EditorSettings, PngExportResult } from '../../types/emoji';
 import { normalizeSlackShortcode } from '../animations/registry';
 import { renderEmojiFrame, resolveRenderSource, vectorRasterSize } from '../animations/renderer';
@@ -46,6 +47,7 @@ export async function exportStaticPng(
     bytes,
     url,
     fileName: `${cleanName}.png`,
+    suggestedOutline: suggestOutline([imgData.data], 128, 128),
     borderClipPixels,
     hasVisibleContent,
   };

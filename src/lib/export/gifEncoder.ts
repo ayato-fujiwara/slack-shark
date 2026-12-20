@@ -12,33 +12,9 @@ import {
   SLACK_EMOJI_SAFE_TARGET_BYTES,
   verifyGifBytes,
 } from './gifVerifier';
+import { GIF_MAX_DELAY_MS, originalTimeline } from './originalSpeed';
 
-export interface OriginalFrameSample {
-  index: number;
-  nextIndex: number;
-}
-
-/**
- * Uniformly samples `targetCount` strictly-increasing frame indices across `0..srcLen-1`
- * and returns contiguous `[index, nextIndex)` slices so total source duration is preserved.
- */
-export function sampleOriginalFrameIndices(
-  srcLen: number,
-  targetCount: number,
-): OriginalFrameSample[] {
-  if (srcLen <= 0) return [];
-  const count = Math.max(1, Math.min(srcLen, Math.round(targetCount)));
-  if (count === 1) return [{ index: 0, nextIndex: srcLen }];
-  const out: OriginalFrameSample[] = [];
-  // Preserve both ends of the motion, including a long-held final pose.
-  const indexAt = (k: number) => Math.round((k * (srcLen - 1)) / (count - 1));
-  for (let k = 0; k < count; k++) {
-    const index = indexAt(k);
-    const nextIndex = k + 1 < count ? indexAt(k + 1) : srcLen;
-    out.push({ index, nextIndex });
-  }
-  return out;
-}
+export { sampleOriginalFrameIndices, type OriginalFrameSample } from './originalSpeed';
 
 export interface FrameSchedule {
   frameCount: number;
@@ -285,7 +261,7 @@ export function encodeFramesToGifBytes(options: EncodeRawFramesOptions): Uint8Ar
     const delayMs = Math.max(20, Math.round((delaysMs[i] ?? 50) / 10) * 10);
     // A thinned original can combine several valid delays into a value
     // larger than the GIF control block's unsigned 16-bit centisecond field.
-    if (delayMs > 65_535 * 10) {
+    if (delayMs > GIF_MAX_DELAY_MS) {
       throw new Error('間引き後の1コマの表示時間が長すぎます。元のGIFの表示時間を短くしてください。');
     }
 
@@ -548,26 +524,13 @@ export function encodeAnimatedGif(
 ): Omit<GifExportResult, 'url' | 'blob'> {
   const size = 128;
   const meta = getAnimationMeta(settings.animation);
-  const isOriginalGif =
-    settings.animation === 'original' &&
-    prepared.frames &&
-    prepared.frames.length > 1;
-
-  const schedule = isOriginalGif
-    ? {
-        frameCount: Math.min(SLACK_EMOJI_MAX_FRAMES, prepared.frames!.length),
-        delayMs: prepared.frameDelaysMs?.[0] ?? 50,
-        actualDurationSec: Number(
-          (
-            (prepared.frameDelaysMs ?? []).reduce((a, b) => a + b, 0) / 1000
-          ).toFixed(2),
-        ),
-      }
-    : computeFrameSchedule(
-        settings.durationSec,
-        settings.frameCountMode,
-        settings.manualFrames,
-      );
+  const originalDelays = settings.animation === 'original' && prepared.frames?.length
+    ? prepared.frameDelaysMs
+    : undefined;
+  const animateEffects = !!settings.originalEffects?.length;
+  const initialFrameCount = originalDelays
+    ? originalTimeline(originalDelays, settings.originalSpeed, SLACK_EMOJI_MAX_FRAMES, animateEffects).indices.length
+    : computeFrameSchedule(settings.durationSec, settings.frameCountMode, settings.manualFrames).frameCount;
 
   const targetDurationMs = Math.round(
     Math.max(0.16, Math.min(5.0, settings.durationSec)) * 1000,
@@ -578,7 +541,6 @@ export function encodeAnimatedGif(
   const renderFramesAtCount = (frameCount: number, quantizeStep: number) => {
     maxBorderClips = 0;
     const framesRgba: Uint8ClampedArray[] = [];
-    const delaysMs: number[] = [];
     const addFrame = (canvas: RenderCanvas) => {
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) throw new Error('GIFフレームの取得に失敗しました。再試行してください。');
@@ -587,33 +549,24 @@ export function encodeAnimatedGif(
       framesRgba.push(data);
     };
 
-    if (isOriginalGif && prepared.frames && prepared.frameDelaysMs) {
-      const srcLen = prepared.frames.length;
-      const samples = sampleOriginalFrameIndices(srcLen, frameCount);
-      let cumSrcMs = 0;
-      let prevCumCs = 0;
-
-      for (const { index: i, nextIndex } of samples) {
-        const canvas = renderEmojiFrame(prepared, settings, i / srcLen, {
+    if (originalDelays) {
+      const { indices, delaysMs } = originalTimeline(originalDelays, settings.originalSpeed, frameCount, animateEffects);
+      const totalMs = delaysMs.reduce((sum, ms) => sum + ms, 0);
+      let elapsedMs = 0;
+      for (const [step, i] of indices.entries()) {
+        const canvas = renderEmojiFrame(prepared, settings, elapsedMs / totalMs, {
           outputSize: size,
           forGif: true,
           quantizeStep,
           originalFrameIndex: i,
         });
         addFrame(canvas);
-        const combinedDelay = prepared.frameDelaysMs
-          .slice(i, nextIndex)
-          .reduce((a, b) => a + b, 0);
-        cumSrcMs += combinedDelay;
-        const targetCumCs = Math.round(cumSrcMs / 10);
-        const delayCs = Math.max(2, targetCumCs - prevCumCs);
-        prevCumCs += delayCs;
-        delaysMs.push(delayCs * 10);
+        elapsedMs += delaysMs[step];
       }
       return { framesRgba, delaysMs };
     }
 
-    const frameDelays = distributeFrameDelaysMs(targetDurationMs, frameCount);
+    const delaysMs = distributeFrameDelaysMs(targetDurationMs, frameCount);
 
     for (let i = 0; i < frameCount; i++) {
       const t = i / frameCount;
@@ -623,7 +576,6 @@ export function encodeAnimatedGif(
         quantizeStep,
       });
       addFrame(canvas);
-      delaysMs.push(frameDelays[i] ?? 50);
     }
 
     return { framesRgba, delaysMs };
@@ -633,7 +585,7 @@ export function encodeAnimatedGif(
     width: size,
     height: size,
     renderFramesAtCount,
-    initialFrameCount: schedule.frameCount,
+    initialFrameCount,
     initialMaxColors: settings.maxColors,
     perFramePalette: meta.needsPerFramePalette,
     dither: settings.dither,

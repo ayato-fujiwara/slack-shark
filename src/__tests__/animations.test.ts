@@ -121,6 +121,31 @@ describe('animation math & rotation direction', () => {
     expect(computeAnimationFrameState('dive', 0.6, options).tyNorm).toBeGreaterThan(0.5);
   });
 
+  it('nods twice cleanly and rests still in the second half', () => {
+    const options = { direction: 'ccw', intensity: 100, easing: 'linear' } as const;
+
+    for (const peakT of [0.155, 0.405]) {
+      const peak = computeAnimationFrameState('nod', peakT, options);
+      expect(peak.tyNorm).toBeGreaterThan(0.05);
+      expect(peak.rotationRad).toBeLessThan(-0.15);
+      expect(peak.scaleY).toBeLessThan(1);
+      expect(peak.scaleX).toBeGreaterThan(1);
+    }
+
+    for (const restT of [0, 0.28, 0.55, 0.75, 0.95]) {
+      const rest = computeAnimationFrameState('nod', restT, options);
+      expect(rest.tyNorm).toBe(0);
+      expect(rest.rotationRad).toBe(0);
+      expect(rest.scaleX).toBe(1);
+      expect(rest.scaleY).toBe(1);
+    }
+
+    const mild = computeAnimationFrameState('nod', 0.155, { ...options, intensity: 20 });
+    const strong = computeAnimationFrameState('nod', 0.155, { ...options, intensity: 180 });
+    expect(strong.tyNorm).toBeGreaterThan(mild.tyNorm);
+    expect(strong.rotationRad).toBeLessThan(mild.rotationRad);
+  });
+
   it('keeps the default subject within 128x128 except during intentional exits', () => {
     const shapes = [
       { name: 'circle-100', w: 100, h: 100, mecRadius: 50, points: Array.from({ length: 16 }, (_, i) => ({ x: 50 * Math.cos((2 * Math.PI * i) / 16), y: 50 * Math.sin((2 * Math.PI * i) / 16) })) },

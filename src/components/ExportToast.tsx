@@ -7,7 +7,7 @@ interface ExportToastProps {
   onClose: () => void;
 }
 
-async function copyTextWithFallback(text: string): Promise<boolean> {
+export async function copyTextWithFallback(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -97,32 +97,32 @@ export function ExportToast({ exportInfo, onClose }: ExportToastProps) {
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
-      className="flex shrink-0 items-center gap-2 border-b border-[#2D313A] bg-[#141619] px-3 py-1"
+      className="flex shrink-0 items-center gap-2 border-b border-edge bg-panel px-3 py-1"
     >
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
-        <span className="shrink-0 text-[11px] font-semibold text-[#F3F4F6]">
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
+        <span className="shrink-0 text-xs font-semibold text-ink">
           保存開始
         </span>
-        <span className="truncate font-mono text-[11px] text-[#B1B7C2]" title={exportInfo.fileName}>
+        <span className="truncate font-mono text-xs text-ink-muted" title={exportInfo.fileName}>
           {exportInfo.fileName}
         </span>
       </div>
-      <p className="hidden text-[11px] text-[#B1B7C2] lg:block">
+      <p className="hidden text-xs text-ink-muted lg:block">
         {exportInfo.kind === 'zip'
           ? 'ZIPを解凍し、Slackの「絵文字を追加」へ登録'
           : 'Slackの「絵文字を追加」に画像と名前を登録'}
       </p>
       {exportInfo.kind !== 'zip' && (
         <>
-          <code className="hidden max-w-[25vw] truncate font-mono text-[11px] text-[#E5E7EB] sm:block">
+          <code className="hidden max-w-[25vw] truncate font-mono text-xs text-ink sm:block">
             :{exportInfo.shortcode}:
           </code>
           <button
             type="button"
             onClick={handleCopy}
-            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-[2px] px-2.5 text-[10.5px] font-semibold text-white transition ${
-              copied ? 'bg-[#059669]' : 'bg-[#2563EB] hover:bg-[#3B82F6]'
+            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-xs px-2.5 text-xs font-semibold text-white transition ${
+              copied ? 'bg-success' : 'bg-primary hover:bg-primary-bright'
             }`}
           >
             {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -134,7 +134,7 @@ export function ExportToast({ exportInfo, onClose }: ExportToastProps) {
         type="button"
         onClick={onClose}
         aria-label="保存通知を閉じる"
-        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] text-[#9CA3AF] transition hover:bg-[#23272E] hover:text-white"
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xs text-ink-muted transition hover:bg-hover hover:text-white"
       >
         <X className="h-3 w-3" />
       </button>

@@ -4,10 +4,12 @@ import { applyHueShiftRgba, binarizeAlphaForGif } from '../processing/imageEffec
 import type { PreparedSource, VectorRasterSize } from '../processing/preprocess';
 import { ease, hold, paintMotionLayers, pulse, ramp, type MotionEffect } from './motionEffects';
 import { getAnimationMeta } from './registry';
+import { getStampCanvas, stampSubject } from './stamp';
 
 export type RenderSource = Omit<PreparedSource, 'canvas' | 'renderVector'> & {
   canvas: HTMLCanvasElement | ImageBitmap;
   rasterScale?: number;
+  stampBitmap?: ImageBitmap;
 };
 export type RenderCanvas = HTMLCanvasElement | OffscreenCanvas;
 type RenderContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -30,6 +32,7 @@ export interface AnimationFrameState {
   glitchOffsetNorm: number;
   sparkles: SparkleStar[];
   effect?: MotionEffect;
+  overlays?: MotionEffect[];
 }
 
 function applyEasing(t: number, mode: EditorSettings['easing']): number {
@@ -51,7 +54,7 @@ function easeInOutSine01(t: number): number {
 export function computeAnimationFrameState(
   animationId: AnimationId,
   progress01: number,
-  settings: Pick<EditorSettings, 'direction' | 'intensity' | 'easing'>,
+  settings: Pick<EditorSettings, 'direction' | 'intensity' | 'easing' | 'originalEffects'>,
 ): AnimationFrameState {
   const rawT = ((progress01 % 1) + 1) % 1;
   const dirSign = settings.direction === 'ccw' ? -1 : 1;
@@ -72,8 +75,28 @@ export function computeAnimationFrameState(
 
   switch (animationId) {
     case 'static':
-    case 'original':
       return state;
+
+    case 'original': {
+      // Keep the source pose intact. Only shake moves it, with room for the
+      // maximum translation and rotation at the selected intensity.
+      for (const kind of settings.originalEffects ?? []) {
+        if (kind === 'party') {
+          state.hueDeg = rawT * 360;
+        } else if (kind === 'shake') {
+          const shake = computeAnimationFrameState(kind, rawT, settings);
+          state.txNorm = shake.txNorm;
+          state.tyNorm = shake.tyNorm;
+          state.rotationRad = shake.rotationRad;
+          state.scaleX = state.scaleY = (1 - 0.11 * amp) / (1 + 0.07 * amp);
+        } else if (kind === 'sparkle') {
+          state.sparkles = computeAnimationFrameState(kind, rawT, settings).sparkles;
+        } else {
+          (state.overlays ??= []).push({ kind, t: rawT, strength });
+        }
+      }
+      return state;
+    }
 
     case 'spin': {
       const eased =
@@ -139,11 +162,16 @@ export function computeAnimationFrameState(
     }
 
     case 'nod': {
-      // Double quick nod per loop
-      const doublePhase = (rawT * 2) % 1;
-      const nodWave = Math.pow(Math.sin(doublePhase * Math.PI), 2);
-      state.tyNorm = nodWave * 0.055 * amp;
-      state.rotationRad = -nodWave * 0.16 * amp;
+      // Two quick nods in the first half, followed by a rest pause.
+      const n1 = pulse(rawT, 0.04, 0.27);
+      const n2 = pulse(rawT, 0.29, 0.52);
+      const nodWave = n1 * n1 + n2 * n2;
+      if (nodWave < 1e-12) return state;
+      const squashAmp = Math.min(1.5, amp);
+      state.tyNorm = nodWave * 0.075 * amp;
+      state.rotationRad = -nodWave * 0.22 * amp;
+      state.scaleX = 1 + nodWave * 0.03 * squashAmp;
+      state.scaleY = 1 - nodWave * 0.08 * squashAmp;
       return state;
     }
 
@@ -476,6 +504,10 @@ export function renderEmojiFrame(
     activePrepared = prepared.frames[idx];
   }
 
+  const stamp = prepared.stampBitmap ?? getStampCanvas(settings.stamp);
+  const textOnly = stamp && activePrepared.bbox.isEmpty;
+  if (stamp && textOnly) activePrepared = stampSubject(stamp);
+
   const ssFactor = settings.supersample ? 4 : 1;
   const renderSize = outputSize * ssFactor;
   const hiCanvas = makeCanvas(renderSize, renderSize);
@@ -558,6 +590,9 @@ export function renderEmojiFrame(
     hiCtx.putImageData(imgData, 0, 0);
   }
 
+  for (const layer of animState.overlays ?? []) {
+    paintMotionLayers(hiCtx, renderSize, layer, () => {});
+  }
   // Draw sparkle stars on top
   if (animState.sparkles.length > 0) {
     for (const star of animState.sparkles) {
@@ -570,6 +605,12 @@ export function renderEmojiFrame(
         star.alpha,
       );
     }
+  }
+
+  // Keep captions anchored to the output frame, above every motion effect.
+  if (stamp && !textOnly) {
+    hiCtx.imageSmoothingQuality = 'high';
+    hiCtx.drawImage(stamp, 0, 0, renderSize, renderSize);
   }
 
   // Downsample to outputSize x outputSize

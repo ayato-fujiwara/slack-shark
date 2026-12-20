@@ -47,25 +47,16 @@ export async function loadHeicFile(
   baseName: string,
 ): Promise<LoadedMedia> {
   try {
-    const { heicTo } = await import('heic-to');
-    const pngBlob = await heicTo({
-      blob: file,
-      type: 'image/png',
-    });
-    const decoded = await loadRasterOrSvg(pngBlob, fileName, baseName, 'png');
-    return {
-      ...decoded,
-      format: 'heic',
-    };
-  } catch (heicErr) {
-    // Fallback: try native browser image decoding (e.g. Safari native HEIC or misnamed JPEG/PNG)
+    // Native decoding honors image orientation and avoids loading libheif on Safari.
+    const decoded = await loadRasterOrSvg(file, fileName, baseName, 'png');
+    return { ...decoded, format: 'heic' };
+  } catch {
     try {
-      const decoded = await loadRasterOrSvg(file, fileName, baseName, 'png');
-      return {
-        ...decoded,
-        format: 'heic',
-      };
-    } catch {
+      const { heicTo } = await import('heic-to');
+      const png = await heicTo({ blob: file, type: 'image/png' });
+      const decoded = await loadRasterOrSvg(png, fileName, baseName, 'png');
+      return { ...decoded, format: 'heic' };
+    } catch (heicErr) {
       const detail =
         heicErr instanceof Error ? ` (${heicErr.message})` : '';
       throw new Error(

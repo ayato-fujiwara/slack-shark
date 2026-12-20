@@ -1,9 +1,10 @@
+import { StampControls } from './StampControls';
+import { OriginalControls } from './OriginalControls';
+import { EmojiNameField } from './EmojiNameField';
 import {
-  Check,
+  Gauge,
   ChevronDown,
   ChevronRight,
-  Copy,
-  Crop,
   Eye,
   EyeOff,
   FlipHorizontal,
@@ -14,12 +15,10 @@ import {
   Scissors,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { AiCutoutStatus } from '../hooks/useEmojiStudio';
 import {
   getAnimationMeta,
-  normalizeSlackShortcode,
-  SPEED_PRESETS,
 } from '../lib/animations/registry';
 import { MAX_OFFSET_PX } from '../lib/previewPosition';
 import type {
@@ -28,21 +27,25 @@ import type {
   GifExportResult,
   LoadedMedia,
 } from '../types/emoji';
+import { NumberField, PropSlider } from './PropSlider';
 
 interface InspectorDockProps {
   media: LoadedMedia;
   settings: EditorSettings;
+  previousNames: string[];
+  suggestedOutline?: 'white' | 'black';
   autoEmojiName: string;
   isCustomEmojiName: boolean;
   gifResult: GifExportResult | null;
   eyedropperActive: boolean;
   maskEditMode: boolean;
   cutoutMask: CutoutMaskData | null;
+  hasOpaqueBg: boolean;
   aiCutoutStatus: AiCutoutStatus;
   onChangeEmojiName: (value: string) => void;
   onResetEmojiName: () => void;
-  onOpenCropEditor: () => void;
-  onClearCrop: () => void;
+  onResetDuration?: () => void;
+  onOpenSpeedCompare: () => void;
   onToggleEyedropper: (active: boolean) => void;
   onRunAutoCutout: () => void;
   onToggleMaskEdit: () => void;
@@ -53,118 +56,33 @@ interface InspectorDockProps {
   onSelectPdfPage: (pageIndex: number) => void;
 }
 
-function NumberField({
-  label,
-  value,
-  min,
-  max,
-  step = 1,
-  decimals = 0,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  decimals?: number;
-  onChange: (val: number) => void;
-}) {
-  // Keep intermediate input such as "-" and "0." intact while typing.
-  const [draft, setDraft] = useState<string | null>(null);
-  const apply = (next: number) => {
-    if (!Number.isFinite(next)) return;
-    const rounded = Number(next.toFixed(decimals));
-    const bounded = Math.max(min, Math.min(max, rounded));
-    if (bounded !== value) onChange(bounded);
-  };
+export function CompareSpeedsButton({ onClick }: { onClick: () => void }) {
   return (
-    <input
-      type="number"
-      aria-label={label}
-      min={min}
-      max={max}
-      step={step}
-      value={draft ?? Number(value.toFixed(decimals))}
-      onChange={(e) => {
-        const { value: text, valueAsNumber } = e.currentTarget;
-        setDraft(text);
-        if (valueAsNumber >= min && valueAsNumber <= max) apply(valueAsNumber);
-      }}
-      onBlur={(e) => {
-        if (draft !== null) apply(e.currentTarget.valueAsNumber);
-        setDraft(null);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
-      }}
-      className="w-full min-w-0 bg-transparent text-right text-[#E5E7EB] [appearance:textfield] focus-visible:outline-2 focus-visible:outline-[#60A5FA] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-    />
-  );
-}
-
-function PropSlider({
-  label,
-  min,
-  max,
-  step,
-  value,
-  unit = '',
-  decimals = 0,
-  onChange,
-}: {
-  label: string;
-  min: number;
-  max: number;
-  step: number;
-  value: number;
-  unit?: string;
-  decimals?: number;
-  onChange: (val: number) => void;
-}) {
-  return (
-    <div className="grid grid-cols-[78px_1fr_56px] items-center gap-2">
-      <span className="truncate text-[11px] text-[#9CA3AF]">{label}</span>
-      <input
-        type="range"
-        aria-label={label}
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="studio-slider w-full"
-      />
-      <div className="flex h-6 items-center rounded-[2px] border border-[#2A2E37] bg-[#0D0E10] px-1.5 font-mono text-[10px] tabular-nums text-[#E5E7EB]">
-        <NumberField
-          label={`${label} 数値入力`}
-          min={min}
-          max={max}
-          step={step}
-          decimals={decimals}
-          value={value}
-          onChange={onChange}
-        />
-        {unit && <span className="ml-0.5 shrink-0 text-[#9CA3AF]">{unit}</span>}
-      </div>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-xs border border-edge bg-raised px-2 text-xs font-medium text-ink transition hover:bg-hover"
+    >
+      <Gauge className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+      6段階の速度を見比べる
+    </button>
   );
 }
 
 export function InspectorDock({
   media,
   settings,
-  autoEmojiName,
+  autoEmojiName, previousNames, suggestedOutline,
   isCustomEmojiName,
   gifResult,
   eyedropperActive,
   maskEditMode,
   cutoutMask,
+  hasOpaqueBg,
   aiCutoutStatus,
   onChangeEmojiName,
-  onResetEmojiName,
-  onOpenCropEditor,
-  onClearCrop,
+  onResetEmojiName, onResetDuration,
+  onOpenSpeedCompare,
   onToggleEyedropper,
   onRunAutoCutout,
   onToggleMaskEdit,
@@ -175,121 +93,29 @@ export function InspectorDock({
   onSelectPdfPage,
 }: InspectorDockProps) {
   const [colorOpen, setColorOpen] = useState(false);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustChanged = settings.fitMode !== 'auto-mec' || !settings.autoTrim ||
+    settings.offsetX !== 0 || settings.offsetY !== 0 || settings.baseRotationDeg !== 0 ||
+    settings.flipH || settings.flipV;
   const [encodingOpen, setEncodingOpen] = useState(false);
-  const [copiedName, setCopiedName] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleCopyShortcode = async () => {
-    const code = normalizeSlackShortcode(settings.emojiName || autoEmojiName);
-    let ok = false;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(code);
-        ok = true;
-      }
-    } catch {
-      /* fallback below */
-    }
-    if (!ok) {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = code;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        ok = document.execCommand('copy');
-        document.body.removeChild(ta);
-      } catch {
-        ok = false;
-      }
-    }
-    if (ok) {
-      setCopiedName(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => setCopiedName(false), 1800);
-    }
-  };
-
   const meta = getAnimationMeta(settings.animation);
 
   return (
     <aside
       data-tour="inspector-dock"
-      className="flex w-full shrink-0 flex-col overflow-y-auto border-t border-[#26292E] bg-[#141619] text-[11px] lg:w-[288px] lg:border-t-0 lg:border-l 2xl:w-[304px]"
+      className="flex w-full shrink-0 flex-col overflow-y-auto border-t border-line bg-panel text-xs lg:w-[288px] lg:border-t-0 lg:border-l 2xl:w-[304px]"
     >
       {/* Mobile-only Emoji Name Editor (TopBar hides shortcode field below sm) */}
-      <section className="space-y-1.5 border-b border-[#26292E] p-3 sm:hidden">
-        <div className="flex items-center justify-between">
-          <span className="text-[10px] font-bold tracking-[0.08em] text-[#9CA3AF] uppercase">
-            絵文字名 (ショートコード)
-          </span>
-          {isCustomEmojiName && (
-            <button
-              type="button"
-              onClick={onResetEmojiName}
-              className="inline-flex items-center gap-1 text-[10px] font-medium text-[#60A5FA]"
-            >
-              <RotateCcw className="h-3 w-3" />
-              自動命名に戻す
-            </button>
-          )}
-        </div>
-        <div
-          className={`flex h-7 items-center rounded-[2px] border bg-[#0D0E10] px-2 font-mono text-[11px] focus-within:ring-2 focus-within:ring-[#60A5FA] ${
-            isCustomEmojiName ? 'border-[#3B82F6]/70' : 'border-[#2A2E37]'
-          }`}
-        >
-          <span className="text-[#9CA3AF]">:</span>
-          <input
-            type="text"
-            aria-label="Slack絵文字名 (モバイル)"
-            value={settings.emojiName}
-            placeholder={autoEmojiName}
-            onChange={(e) => onChangeEmojiName(e.target.value)}
-            onBlur={() => {
-              if (!settings.emojiName.trim()) {
-                onResetEmojiName();
-              }
-            }}
-            className="w-full bg-transparent px-1 font-mono text-[11px] font-medium text-[#F3F4F6] placeholder-[#4B5563] focus:outline-none"
-          />
-          <span className="text-[#9CA3AF]">:</span>
-          <button
-            type="button"
-            onClick={handleCopyShortcode}
-            title="Slack登録用の絵文字名をコピー（:なし）"
-            aria-label="絵文字名をコピー"
-            className={`ml-1 inline-flex h-4 w-4 items-center justify-center rounded-[2px] transition ${
-              copiedName
-                ? 'text-[#10B981]'
-                : 'text-[#9CA3AF] hover:bg-[#1E2532] hover:text-white'
-            }`}
-          >
-            {copiedName ? (
-              <Check className="h-3 w-3" />
-            ) : (
-              <Copy className="h-3 w-3" />
-            )}
-          </button>
-        </div>
+      <section className="space-y-1.5 border-b border-line p-3 sm:hidden">
+        <span className="text-sm/4 font-bold text-ink-soft">絵文字名 (ショートコード)</span>
+        <EmojiNameField mobile settings={settings} autoName={autoEmojiName} custom={isCustomEmojiName}
+          previousNames={previousNames} onChange={onChangeEmojiName} onReset={onResetEmojiName} />
       </section>
 
       {/* Format-specific Source Controls (.ai/.pdf pages, .psd layers, .gif frame) */}
       {media.pageCount && media.pageCount > 1 && (
-        <section className="space-y-2 border-b border-[#26292E] p-3">
-          <span className="text-[10px] font-bold tracking-[0.08em] text-[#9CA3AF] uppercase">
+        <section className="space-y-2 border-b border-line p-3">
+          <span className="text-sm/4 font-bold text-ink-soft">
             アートボード ({media.pageCount})
           </span>
           <div className="flex flex-wrap gap-1">
@@ -299,10 +125,10 @@ export function InspectorDock({
                 type="button"
                 onClick={() => onSelectPdfPage(i)}
                 aria-pressed={(media.currentPage ?? 0) === i}
-                className={`h-6 rounded-[2px] border px-2 font-mono text-[10px] ${
+                className={`h-6 rounded-xs border px-2 font-mono text-xs ${
                   (media.currentPage ?? 0) === i
-                    ? 'border-[#3B82F6] bg-[#2563EB] text-white'
-                    : 'border-[#2A2E37] bg-[#0D0E10] text-[#9CA3AF]'
+                    ? 'border-primary-bright bg-primary-surface text-primary-ink'
+                    : 'border-edge bg-canvas text-ink-muted'
                 }`}
               >
                 P.{i + 1}
@@ -313,16 +139,16 @@ export function InspectorDock({
       )}
 
       {media.format === 'psd' && media.psdLayers && media.psdLayers.length > 0 && (
-        <section className="space-y-2 border-b border-[#26292E] p-3">
+        <section className="space-y-2 border-b border-line p-3">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-[0.08em] text-[#9CA3AF] uppercase">
+            <span className="text-sm/4 font-bold text-ink-soft">
               PSDレイヤー ({media.psdLayers.length})
             </span>
             {media.psdLayers.some((l) => l.isLikelyBackground && l.visible) && (
               <button
                 type="button"
                 onClick={onHideLikelyPsdBackground}
-                className="rounded-[2px] bg-[#2563EB] px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-[#3B82F6]"
+                className="rounded-xs bg-primary px-1.5 py-0.5 text-xs font-semibold text-white hover:bg-primary-bright"
               >
                 背景を隠す
               </button>
@@ -335,13 +161,13 @@ export function InspectorDock({
                 type="button"
                 onClick={() => onTogglePsdLayer(layer.id)}
                 aria-pressed={layer.visible}
-                className="flex h-6 w-full items-center justify-between rounded-[2px] border border-[#26292E] bg-[#0D0E10] px-2 text-left text-[11px] hover:border-[#3D424D]"
+                className="flex h-6 w-full items-center justify-between rounded-xs border border-line bg-canvas px-2 text-left text-xs hover:border-edge-strong"
               >
-                <span className="truncate text-[#D1D5DB]">{layer.name}</span>
+                <span className="truncate text-ink-soft">{layer.name}</span>
                 {layer.visible ? (
-                  <Eye className="h-3 w-3 shrink-0 text-[#60A5FA]" />
+                  <Eye className="h-3 w-3 shrink-0 text-focus" />
                 ) : (
-                  <EyeOff className="h-3 w-3 shrink-0 text-[#9CA3AF]" />
+                  <EyeOff className="h-3 w-3 shrink-0 text-ink-muted" />
                 )}
               </button>
             ))}
@@ -349,19 +175,23 @@ export function InspectorDock({
         </section>
       )}
 
-      {media.format === 'gif' && media.frames && media.frames.length > 1 && (
-        <section className="space-y-2 border-b border-[#26292E] p-3">
-          <span className="text-[10px] font-bold tracking-[0.08em] text-[#9CA3AF] uppercase">
-            切り出し元フレーム
+      {settings.animation === 'original' && (
+        <OriginalControls media={media} settings={settings} onUpdateSettings={onUpdateSettings}
+          onOpenSpeedCompare={onOpenSpeedCompare} />
+      )}
+      {settings.animation !== 'original' && media.format === 'gif' && media.frames && media.frames.length > 1 && (
+        <section data-panel="motion" className="space-y-2 border-b border-line p-3">
+          <span className="text-sm/4 font-bold text-ink-soft">
+            使うコマ
           </span>
           <PropSlider
-            label="フレーム"
-            min={0}
-            max={media.frames.length - 1}
+            label="コマ"
+            min={1}
+            max={media.frames.length}
             step={1}
-            value={settings.selectedGifFrameIndex}
+            value={settings.selectedGifFrameIndex + 1}
             onChange={(val) =>
-              onUpdateSettings({ selectedGifFrameIndex: Math.round(val) })
+              onUpdateSettings({ selectedGifFrameIndex: Math.round(val) - 1 })
             }
           />
         </section>
@@ -369,14 +199,22 @@ export function InspectorDock({
 
       {/* Section 1: MOTION */}
       {meta.isAnimated && settings.animation !== 'original' && (
-        <section className="space-y-2.5 border-b border-[#26292E] p-3">
+        <section data-panel="motion" className="space-y-2.5 border-b border-line p-3">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold tracking-[0.08em] text-[#9CA3AF] uppercase">
+            <span className="text-sm/4 font-bold text-ink-soft">
               モーション · {meta.label}
             </span>
-            <span className="font-mono text-[10px] tabular-nums text-[#60A5FA]">
-              {settings.durationSec.toFixed(2)}s/周
-            </span>
+            {onResetDuration ? (
+              <button type="button" className="inline-flex min-h-6 items-center gap-1 text-xs text-primary-ink"
+                title={`この動きの標準周期（${meta.defaultDurationSec}秒）に戻し、以降は動きごとの標準周期を使用`}
+                onClick={onResetDuration}>
+                <RotateCcw className="size-3" />標準の周期に戻す
+              </button>
+            ) : (
+              <span className="font-mono text-xs tabular-nums text-focus">
+                {settings.durationSec.toFixed(2)}秒/周
+              </span>
+            )}
           </div>
 
           <PropSlider
@@ -385,45 +223,25 @@ export function InspectorDock({
             max={4.0}
             step={0.02}
             value={settings.durationSec}
-            unit="s"
+            unit="秒"
             decimals={2}
             onChange={(val) => onUpdateSettings({ durationSec: val })}
           />
 
-          <div className="grid grid-cols-6 gap-1">
-            {SPEED_PRESETS.map((sp) => {
-              const active = Math.abs(settings.durationSec - sp.durationSec) < 0.015;
-              return (
-                <button
-                  key={sp.id}
-                  type="button"
-                  title={`${sp.label} (${sp.tag})`}
-                  onClick={() => onUpdateSettings({ durationSec: sp.durationSec })}
-                  aria-pressed={active}
-                  className={`h-6 rounded-[2px] border font-mono text-[10px] tabular-nums transition ${
-                    active
-                      ? 'border-[#3B82F6] bg-[#2563EB] text-white'
-                      : 'border-[#2A2E37] bg-[#0D0E10] text-[#9CA3AF] hover:border-[#3D424D] hover:text-white'
-                  }`}
-                >
-                  {sp.durationSec.toFixed(sp.durationSec < 1 ? 2 : 1)}
-                </button>
-              );
-            })}
-          </div>
+          <CompareSpeedsButton onClick={onOpenSpeedCompare} />
 
           {meta.supportsDirection && (
             <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-              <span className="text-[#9CA3AF]">回転方向</span>
-              <div className="grid grid-cols-2 rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+              <span className="text-ink-muted">回転方向</span>
+              <div className="grid grid-cols-2 rounded-xs border border-line bg-canvas p-0.5">
                 <button
                   type="button"
                   onClick={() => onUpdateSettings({ direction: 'ccw' })}
                   aria-pressed={settings.direction === 'ccw'}
-                  className={`h-5 rounded-[2px] text-[10px] font-medium ${
+                  className={`h-5 rounded-xs text-xs font-medium ${
                     settings.direction === 'ccw'
-                      ? 'bg-[#2563EB] text-white'
-                      : 'text-[#9CA3AF] hover:text-white'
+                      ? 'bg-primary-surface text-primary-ink'
+                      : 'text-ink-muted hover:text-white'
                   }`}
                 >
                   ↺ 反時計
@@ -432,10 +250,10 @@ export function InspectorDock({
                   type="button"
                   onClick={() => onUpdateSettings({ direction: 'cw' })}
                   aria-pressed={settings.direction === 'cw'}
-                  className={`h-5 rounded-[2px] text-[10px] font-medium ${
+                  className={`h-5 rounded-xs text-xs font-medium ${
                     settings.direction === 'cw'
-                      ? 'bg-[#2563EB] text-white'
-                      : 'text-[#9CA3AF] hover:text-white'
+                      ? 'bg-primary-surface text-primary-ink'
+                      : 'text-ink-muted hover:text-white'
                   }`}
                 >
                   ↻ 時計
@@ -458,16 +276,16 @@ export function InspectorDock({
 
           {settings.animation === 'spin' && (
             <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-              <span className="text-[#9CA3AF]">補間</span>
-              <div className="grid grid-cols-2 rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+              <span className="text-ink-muted">補間</span>
+              <div className="grid grid-cols-2 rounded-xs border border-line bg-canvas p-0.5">
                 <button
                   type="button"
                   onClick={() => onUpdateSettings({ easing: 'linear' })}
                   aria-pressed={settings.easing === 'linear'}
-                  className={`h-5 rounded-[2px] text-[10px] font-medium ${
+                  className={`h-5 rounded-xs text-xs font-medium ${
                     settings.easing === 'linear'
-                      ? 'bg-[#23272F] text-white'
-                      : 'text-[#9CA3AF]'
+                      ? 'bg-primary-surface text-primary-ink'
+                      : 'text-ink-muted'
                   }`}
                 >
                   一定速度
@@ -476,10 +294,10 @@ export function InspectorDock({
                   type="button"
                   onClick={() => onUpdateSettings({ easing: 'ease-in-out' })}
                   aria-pressed={settings.easing === 'ease-in-out'}
-                  className={`h-5 rounded-[2px] text-[10px] font-medium ${
+                  className={`h-5 rounded-xs text-xs font-medium ${
                     settings.easing === 'ease-in-out'
-                      ? 'bg-[#23272F] text-white'
-                      : 'text-[#9CA3AF]'
+                      ? 'bg-primary-surface text-primary-ink'
+                      : 'text-ink-muted'
                   }`}
                 >
                   イーズ
@@ -490,17 +308,19 @@ export function InspectorDock({
         </section>
       )}
 
+      <StampControls settings={settings} onUpdateSettings={onUpdateSettings} />
+
       {/* Section 2: AI SUBJECT CUTOUT & MATTE / STROKE */}
-      <section className="space-y-2.5 border-b border-[#26292E] p-3">
+      {!media.textOnly && <section id="cutout-settings" className="space-y-2 border-b border-line p-3">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-bold tracking-[0.08em] text-[#9CA3AF] uppercase">
-            背景切り抜き・フチドリ
+          <span className="text-sm/4 font-bold text-ink-soft">
+            背景を消す・フチドリ
           </span>
           {cutoutMask && (
             <button
               type="button"
               onClick={onClearCutoutMask}
-              className="inline-flex items-center gap-1 text-[10px] font-medium text-[#F87171] hover:text-[#FCA5A5]"
+              className="inline-flex items-center gap-1 text-xs font-medium text-danger hover:text-danger-ink"
             >
               <Trash2 className="h-3 w-3" />
               解除
@@ -509,20 +329,20 @@ export function InspectorDock({
         </div>
 
         {/* AI Auto Subject Cutout */}
-        <div className="space-y-2 border border-[#26292E] bg-[#0D0E10] p-2.5">
+        <div className="space-y-2 border border-line bg-canvas p-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="whitespace-nowrap text-[10px] font-semibold text-[#D1D5DB]">
-              AI被写体切り抜き（写真向け）
+            <span className="min-w-0 truncate text-xs font-semibold text-ink-soft" title="写真の被写体を残して、AIで背景を消します">
+              AIの精度（写真向け）
             </span>
-            <div className="flex shrink-0 rounded-[2px] border border-[#26292E] bg-[#141619] p-0.5">
+            <div className="flex shrink-0 rounded-xs border border-line bg-panel p-0.5">
               <button
                 type="button"
                 onClick={() => onUpdateSettings({ cutoutModel: 'isnet_quint8' })}
                 aria-pressed={settings.cutoutModel === 'isnet_quint8'}
-                className={`h-6 whitespace-nowrap rounded-[2px] px-1.5 text-[10px] font-medium ${
+                className={`h-6 whitespace-nowrap rounded-xs px-1.5 text-xs font-medium ${
                   settings.cutoutModel === 'isnet_quint8'
-                    ? 'bg-[#23272F] text-white'
-                    : 'text-[#9CA3AF]'
+                    ? 'bg-primary-surface text-primary-ink'
+                    : 'text-ink-muted'
                 }`}
               >
                 高速
@@ -531,10 +351,10 @@ export function InspectorDock({
                 type="button"
                 onClick={() => onUpdateSettings({ cutoutModel: 'isnet_fp16' })}
                 aria-pressed={settings.cutoutModel === 'isnet_fp16'}
-                className={`h-6 whitespace-nowrap rounded-[2px] px-1.5 text-[10px] font-medium ${
+                className={`h-6 whitespace-nowrap rounded-xs px-1.5 text-xs font-medium ${
                   settings.cutoutModel === 'isnet_fp16'
-                    ? 'bg-[#23272F] text-white'
-                    : 'text-[#9CA3AF]'
+                    ? 'bg-primary-surface text-primary-ink'
+                    : 'text-ink-muted'
                 }`}
               >
                 高精度
@@ -546,33 +366,33 @@ export function InspectorDock({
             type="button"
             onClick={onRunAutoCutout}
             disabled={aiCutoutStatus.running}
-            className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[2px] bg-[#2563EB] px-3 text-[11px] font-semibold text-white transition hover:bg-[#3B82F6] disabled:opacity-50"
+            className={`inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-xs px-3 text-xs font-semibold transition disabled:opacity-50 ${hasOpaqueBg && !settings.cutoutEnabled ? 'bg-primary text-white hover:bg-primary-bright' : 'border border-edge bg-raised text-ink hover:bg-hover'}`}
           >
             <Scissors className="h-3.5 w-3.5" />
             {aiCutoutStatus.running
               ? aiCutoutStatus.label
               : cutoutMask?.aiAlpha
-                ? 'AI切り抜きを再実行'
-                : 'AIで背景を自動切り抜き'}
+                ? 'AIでもう一度背景を消す'
+                : 'AIで背景を消す'}
           </button>
 
           {aiCutoutStatus.running && (
             <div
               role="progressbar"
-              aria-label="AI切り抜き"
+              aria-label="AIで背景を消す処理"
               aria-valuenow={aiCutoutStatus.pct}
               aria-valuetext={aiCutoutStatus.label}
-              className="h-1 w-full bg-[#1E2128]"
+              className="h-1 w-full bg-raised"
             >
               <div
-                className="h-full bg-[#3B82F6] transition-all duration-150"
+                className="h-full bg-primary-bright transition-all duration-150"
                 style={{ width: `${Math.max(6, aiCutoutStatus.pct)}%` }}
               />
             </div>
           )}
 
           {aiCutoutStatus.error && (
-            <div role="alert" className="break-words border border-[#7F1D1D] bg-[#2A1215] px-2 py-1.5 text-[11px] text-[#FCA5A5]">
+            <div role="alert" className="break-words border border-danger-edge bg-danger-surface px-2 py-1.5 text-xs text-danger-ink">
               {aiCutoutStatus.error}
             </div>
           )}
@@ -580,35 +400,36 @@ export function InspectorDock({
           <button
             type="button"
             onClick={onToggleMaskEdit}
-            className={`inline-flex h-7 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border px-2 text-[10px] font-medium transition ${
+            data-editor-trigger="mask"
+            className={`inline-flex h-7 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xs border px-2 text-xs font-medium transition ${
               maskEditMode
-                ? 'border-[#3B82F6] bg-[#1B2B47] text-white'
-                : 'border-[#2D313A] bg-[#1C1F24] text-[#E5E7EB] hover:bg-[#23272E]'
+                ? 'border-primary-bright bg-primary-surface text-white'
+                : 'border-edge bg-raised text-ink hover:bg-hover'
             }`}
           >
             <Paintbrush className="h-3.5 w-3.5 shrink-0" />
             {maskEditMode
-              ? '切り抜き編集を終了'
-              : '切り抜き編集（マグネット・ブラシ）'}
+              ? '手作業の編集を終了'
+              : '背景を手で消す（マグネット・ブラシ）'}
           </button>
 
           {cutoutMask && (
-            <div className="space-y-2 border-t border-[#22252B] pt-2">
-              <label className="flex cursor-pointer items-center gap-2 text-[#D1D5DB]">
+            <div className="space-y-2 border-t border-hover pt-2">
+              <label className="flex cursor-pointer items-center gap-2 text-ink-soft">
                 <input
                   type="checkbox"
                   checked={settings.cutoutEnabled}
                   onChange={(e) =>
                     onUpdateSettings({ cutoutEnabled: e.target.checked })
                   }
-                  className="accent-[#2563EB]"
+                  className="accent-primary"
                 />
-                <span>切り抜きマスクを適用</span>
+                <span>背景を消した結果を適用</span>
               </label>
 
               {cutoutMask.aiAlpha && (
                 <PropSlider
-                  label="切り抜き強度"
+                  label="消す強さ"
                   min={5}
                   max={95}
                   step={1}
@@ -643,8 +464,8 @@ export function InspectorDock({
 
         {/* Flat Color Background Removal */}
         <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-          <span className="text-[#9CA3AF]">単色透過</span>
-          <div className="grid grid-cols-3 rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+          <span className="text-ink-muted">単色透過</span>
+          <div className="grid grid-cols-3 rounded-xs border border-line bg-canvas p-0.5">
             {(
               [
                 { id: 'none', label: 'オフ', title: '単色透過オフ' },
@@ -666,10 +487,10 @@ export function InspectorDock({
                 title={m.title}
                 onClick={() => onUpdateSettings({ bgRemoveMode: m.id })}
                 aria-pressed={settings.bgRemoveMode === m.id}
-                className={`h-5 rounded-[2px] text-[10px] font-medium ${
+                className={`h-5 rounded-xs text-xs font-medium ${
                   settings.bgRemoveMode === m.id
-                    ? 'bg-[#2563EB] text-white'
-                    : 'text-[#9CA3AF] hover:text-white'
+                    ? 'bg-primary-surface text-primary-ink'
+                    : 'text-ink-muted hover:text-white'
                 }`}
               >
                 {m.label}
@@ -678,10 +499,15 @@ export function InspectorDock({
           </div>
         </div>
 
+        {settings.cutoutEnabled && cutoutMask?.aiAlpha && settings.bgRemoveMode !== 'none' && (
+          <p role="status" className="rounded-sm bg-warning-surface/40 p-2 leading-relaxed text-warning-ink">
+            AIで消した背景と単色透過を併用中です。被写体の同じ色も消える場合は、単色透過をオフにして境界シフトやブラシで調整してください。
+          </p>
+        )}
         {settings.bgRemoveMode !== 'none' && (
           <div className="space-y-2 pt-0.5">
             <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-              <span className="text-[#9CA3AF]">対象色</span>
+              <span className="text-ink-muted">対象色</span>
               <div className="flex items-center gap-1.5">
                 <input
                   type="color"
@@ -690,19 +516,19 @@ export function InspectorDock({
                   onChange={(e) =>
                     onUpdateSettings({ bgColorHex: e.target.value })
                   }
-                  className="h-6 w-8 cursor-pointer rounded-[2px] border border-[#2A2E37] bg-[#0D0E10]"
+                  className="h-6 w-8 cursor-pointer rounded-xs border border-edge bg-canvas"
                 />
-                <span className="font-mono text-[10px] text-[#D1D5DB]">
+                <span className="font-mono text-xs text-ink-soft">
                   {settings.bgColorHex.toUpperCase()}
                 </span>
                 <button
                   type="button"
                   onClick={() => onToggleEyedropper(!eyedropperActive)}
                   aria-pressed={eyedropperActive}
-                  className={`ml-auto inline-flex h-6 items-center gap-1 rounded-[2px] border px-2 text-[10px] font-medium ${
+                  className={`ml-auto inline-flex h-6 items-center gap-1 rounded-xs border px-2 text-xs font-medium ${
                     eyedropperActive
-                      ? 'border-[#3B82F6] bg-[#2563EB] text-white'
-                      : 'border-[#2A2E37] bg-[#0D0E10] text-[#D1D5DB] hover:border-[#3D424D]'
+                      ? 'border-primary-bright bg-primary-surface text-primary-ink'
+                      : 'border-edge bg-canvas text-ink-soft hover:border-edge-strong'
                   }`}
                 >
                   <Pipette className="h-3 w-3" />
@@ -721,14 +547,14 @@ export function InspectorDock({
               onChange={(val) => onUpdateSettings({ bgTolerance: val })}
             />
 
-            <label className="flex cursor-pointer items-center gap-2 text-[#D1D5DB]">
+            <label className="flex cursor-pointer items-center gap-2 text-ink-soft">
               <input
                 type="checkbox"
                 checked={settings.bgEdgeCleanup}
                 onChange={(e) =>
                   onUpdateSettings({ bgEdgeCleanup: e.target.checked })
                 }
-                className="accent-[#2563EB]"
+                className="accent-primary"
               />
               <span>輪郭のフチ残りを軽減</span>
             </label>
@@ -737,12 +563,12 @@ export function InspectorDock({
 
         <div className="grid grid-cols-[84px_1fr] items-center gap-2 pt-1">
           <span
-            className="text-[#9CA3AF]"
+            className="text-ink-muted"
             title="白や黒のフチを付けるとダーク/ライト背景のどちらでも見やすくなります"
           >
             フチドリ
           </span>
-          <div className="grid grid-cols-4 rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+          <div className="grid grid-cols-4 rounded-xs border border-line bg-canvas p-0.5">
             {(
               [
                 { id: 'none', label: 'なし' },
@@ -756,10 +582,10 @@ export function InspectorDock({
                 type="button"
                 onClick={() => onUpdateSettings({ outlineMode: o.id })}
                 aria-pressed={settings.outlineMode === o.id}
-                className={`h-5 rounded-[2px] text-[10px] font-medium ${
+                className={`h-5 rounded-xs text-xs font-medium ${
                   settings.outlineMode === o.id
-                    ? 'bg-[#23272F] text-white'
-                    : 'text-[#9CA3AF] hover:text-white'
+                    ? 'bg-primary-surface text-primary-ink'
+                    : 'text-ink-muted hover:text-white'
                 }`}
               >
                 {o.label}
@@ -768,11 +594,20 @@ export function InspectorDock({
           </div>
         </div>
 
+        {settings.outlineMode === 'none' && suggestedOutline && (
+          <div className="rounded-sm border border-edge-strong bg-primary-surface p-2 leading-relaxed text-primary-ink">
+            {suggestedOutline === 'white' ? 'ダーク' : 'ライト'}背景では輪郭が見えにくいかもしれません。
+            <button type="button" className="block min-h-7 font-semibold text-primary-ink hover:underline"
+              onClick={() => onUpdateSettings({ outlineMode: suggestedOutline, outlineWidth: Math.max(2, settings.outlineWidth) })}>
+              {suggestedOutline === 'white' ? '白' : '黒'}フチを付ける
+            </button>
+          </div>
+        )}
         {settings.outlineMode !== 'none' && (
           <div className="space-y-2">
             {settings.outlineMode === 'custom' && (
               <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-                <span className="text-[#9CA3AF]">フチ色</span>
+                <span className="text-ink-muted">フチ色</span>
                 <input
                   type="color"
                   aria-label="フチ色"
@@ -780,7 +615,7 @@ export function InspectorDock({
                   onChange={(e) =>
                     onUpdateSettings({ outlineColor: e.target.value })
                   }
-                  className="h-6 w-10 cursor-pointer rounded-[2px] border border-[#2A2E37] bg-[#0D0E10]"
+                  className="h-6 w-10 cursor-pointer rounded-xs border border-edge bg-canvas"
                 />
               </div>
             )}
@@ -796,13 +631,13 @@ export function InspectorDock({
             />
           </div>
         )}
-      </section>
+      </section>}
 
       {/* Section 3: TRANSFORM & FIT */}
-      <section className="space-y-2.5 border-b border-[#26292E] p-3">
+      <section id="adjust-settings" className="space-y-2.5 border-b border-line p-3">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-bold tracking-[0.08em] text-[#9CA3AF] uppercase">
-            配置・トリミング
+          <span className="text-sm/4 font-bold text-ink-soft">
+            大きさと位置
           </span>
           <button
             type="button"
@@ -819,86 +654,12 @@ export function InspectorDock({
                 flipV: false,
               })
             }
-            className="inline-flex items-center gap-1 text-[10px] font-medium text-[#60A5FA] hover:text-[#93C5FD]"
+            className="inline-flex items-center gap-1 text-xs font-medium text-focus hover:text-primary-ink"
           >
             <RotateCcw className="h-3 w-3" />
             リセット
           </button>
         </div>
-
-        <div className="flex items-center justify-between gap-2 border border-[#26292E] bg-[#0D0E10] px-2.5 py-2">
-          <div className="min-w-0">
-            <div className="text-[10px] font-medium text-[#D1D5DB]">
-              元画像の切り出し範囲
-            </div>
-            <div className="truncate font-mono text-[10px] tabular-nums text-[#9CA3AF]">
-              {settings.cropRect
-                ? `${settings.cropRect.width}×${settings.cropRect.height} px (X:${settings.cropRect.x} Y:${settings.cropRect.y})`
-                : `画像全体 (${media.width}×${media.height} px)`}
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {settings.cropRect && (
-              <button
-                type="button"
-                onClick={onClearCrop}
-                className="h-6 rounded-[2px] border border-[#2D313A] bg-[#141619] px-2 text-[10px] font-medium text-[#9CA3AF] transition hover:text-white"
-              >
-                解除
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onOpenCropEditor}
-              className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#3B82F6]/60 bg-[#17233A] px-2 text-[10px] font-semibold text-[#93C5FD] transition hover:bg-[#1E2F4D] hover:text-white"
-            >
-              <Crop className="h-3 w-3" />
-              範囲変更
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-          <span className="text-[#9CA3AF]">フィット</span>
-          <div className="grid grid-cols-2 rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
-            <button
-              type="button"
-              title="回転しても角が枠からはみ出ないサイズに自動調整"
-              onClick={() => onUpdateSettings({ fitMode: 'auto-mec' })}
-              aria-pressed={settings.fitMode === 'auto-mec'}
-              className={`h-5 rounded-[2px] text-[10px] font-medium ${
-                settings.fitMode === 'auto-mec'
-                  ? 'bg-[#23272F] text-white'
-                  : 'text-[#9CA3AF]'
-              }`}
-            >
-              見切れ防止
-            </button>
-            <button
-              type="button"
-              title="枠いっぱいに大きく表示（回転時に角が切れる場合があります）"
-              onClick={() => onUpdateSettings({ fitMode: 'bbox' })}
-              aria-pressed={settings.fitMode === 'bbox'}
-              className={`h-5 rounded-[2px] text-[10px] font-medium ${
-                settings.fitMode === 'bbox'
-                  ? 'bg-[#23272F] text-white'
-                  : 'text-[#9CA3AF]'
-              }`}
-            >
-              最大サイズ
-            </button>
-          </div>
-        </div>
-
-        <label className="flex cursor-pointer items-center gap-2 text-[#D1D5DB]">
-          <input
-            type="checkbox"
-            checked={settings.autoTrim}
-            onChange={(e) => onUpdateSettings({ autoTrim: e.target.checked })}
-            className="accent-[#2563EB]"
-          />
-          <span>透明余白を自動トリミング</span>
-        </label>
 
         <PropSlider
           label="スケール"
@@ -920,10 +681,66 @@ export function InspectorDock({
           onChange={(val) => onUpdateSettings({ paddingPx: val })}
         />
 
+        <button
+          type="button"
+          onClick={() => setAdjustOpen((v) => !v)}
+          aria-expanded={adjustOpen}
+          className="-mx-3 flex h-8 w-[calc(100%+1.5rem)] items-center justify-between px-3 text-left text-ink-muted hover:bg-panel"
+        >
+          <span className="flex items-center gap-1">
+            {adjustOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            詳細（フィット・位置・角度・反転）
+          </span>
+          {adjustChanged && <span className="font-mono text-xs text-focus">調整あり</span>}
+        </button>
+
+        {adjustOpen && <>
+        <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+          <span className="text-ink-muted">フィット</span>
+          <div className="grid grid-cols-2 rounded-xs border border-line bg-canvas p-0.5">
+            <button
+              type="button"
+              title="回転しても角が枠からはみ出ないサイズに自動調整"
+              onClick={() => onUpdateSettings({ fitMode: 'auto-mec' })}
+              aria-pressed={settings.fitMode === 'auto-mec'}
+              className={`h-5 rounded-xs text-xs font-medium ${
+                settings.fitMode === 'auto-mec'
+                  ? 'bg-primary-surface text-primary-ink'
+                  : 'text-ink-muted'
+              }`}
+            >
+              見切れ防止
+            </button>
+            <button
+              type="button"
+              title="枠いっぱいに大きく表示（回転時に角が切れる場合があります）"
+              onClick={() => onUpdateSettings({ fitMode: 'bbox' })}
+              aria-pressed={settings.fitMode === 'bbox'}
+              className={`h-5 rounded-xs text-xs font-medium ${
+                settings.fitMode === 'bbox'
+                  ? 'bg-primary-surface text-primary-ink'
+                  : 'text-ink-muted'
+              }`}
+            >
+              最大サイズ
+            </button>
+          </div>
+        </div>
+
+        {!media.textOnly && <label className="flex cursor-pointer items-center gap-2 text-ink-soft">
+          <input
+            type="checkbox"
+            checked={settings.autoTrim}
+            onChange={(e) => onUpdateSettings({ autoTrim: e.target.checked })}
+            className="accent-primary"
+          />
+          <span>透明余白を自動トリミング</span>
+        </label>}
+
         <div className="grid grid-cols-[78px_1fr_1fr] items-center gap-2">
-          <span className="text-[#9CA3AF]">位置 X / Y</span>
-          <div className="flex h-6 items-center rounded-[2px] border border-[#2A2E37] bg-[#0D0E10] px-1.5 font-mono text-[10px] tabular-nums">
-            <span className="mr-1 text-[#9CA3AF]">X</span>
+          <span className="text-ink-muted">位置 X / Y</span>
+          <div className="flex h-7 items-center rounded-xs border border-edge bg-canvas px-1.5 font-mono text-xs tabular-nums max-lg:h-[46px]">
+            <span className="mr-1 text-ink-muted">X</span>
             <NumberField
               label="位置 X"
               min={-MAX_OFFSET_PX}
@@ -932,8 +749,8 @@ export function InspectorDock({
               onChange={(offsetX) => onUpdateSettings({ offsetX })}
             />
           </div>
-          <div className="flex h-6 items-center rounded-[2px] border border-[#2A2E37] bg-[#0D0E10] px-1.5 font-mono text-[10px] tabular-nums">
-            <span className="mr-1 text-[#9CA3AF]">Y</span>
+          <div className="flex h-7 items-center rounded-xs border border-edge bg-canvas px-1.5 font-mono text-xs tabular-nums max-lg:h-[46px]">
+            <span className="mr-1 text-ink-muted">Y</span>
             <NumberField
               label="位置 Y"
               min={-MAX_OFFSET_PX}
@@ -955,15 +772,15 @@ export function InspectorDock({
         />
 
         <div className="grid grid-cols-[84px_1fr_1fr] items-center gap-2">
-          <span className="text-[#9CA3AF]">反転</span>
+          <span className="text-ink-muted">反転</span>
           <button
             type="button"
             onClick={() => onUpdateSettings({ flipH: !settings.flipH })}
             aria-pressed={settings.flipH}
-            className={`inline-flex h-6 items-center justify-center gap-1 rounded-[2px] border text-[10px] font-medium ${
+            className={`inline-flex h-6 items-center justify-center gap-1 rounded-xs border text-xs font-medium ${
               settings.flipH
-                ? 'border-[#3B82F6] bg-[#1B2B47] text-white'
-                : 'border-[#2A2E37] bg-[#0D0E10] text-[#9CA3AF] hover:text-white'
+                ? 'border-primary-bright bg-primary-surface text-white'
+                : 'border-edge bg-canvas text-ink-muted hover:text-white'
             }`}
           >
             <FlipHorizontal className="h-3 w-3" />
@@ -973,27 +790,28 @@ export function InspectorDock({
             type="button"
             onClick={() => onUpdateSettings({ flipV: !settings.flipV })}
             aria-pressed={settings.flipV}
-            className={`inline-flex h-6 items-center justify-center gap-1 rounded-[2px] border text-[10px] font-medium ${
+            className={`inline-flex h-6 items-center justify-center gap-1 rounded-xs border text-xs font-medium ${
               settings.flipV
-                ? 'border-[#3B82F6] bg-[#1B2B47] text-white'
-                : 'border-[#2A2E37] bg-[#0D0E10] text-[#9CA3AF] hover:text-white'
+                ? 'border-primary-bright bg-primary-surface text-white'
+                : 'border-edge bg-canvas text-ink-muted hover:text-white'
             }`}
           >
             <FlipVertical className="h-3 w-3" />
             上下
           </button>
         </div>
+        </>}
       </section>
 
       {/* Section 4: COLOR ADJUSTMENTS (Collapsible) */}
-      <section className="border-b border-[#26292E]">
+      {!media.textOnly && <section className="border-b border-line">
         <button
           type="button"
           onClick={() => setColorOpen((v) => !v)}
           aria-expanded={colorOpen}
-          className="flex h-8 w-full items-center justify-between px-3 text-left hover:bg-[#191C21]"
+          className="flex h-8 w-full items-center justify-between px-3 text-left hover:bg-panel"
         >
-          <span className="flex items-center gap-1 text-[10px] font-bold tracking-[0.08em] text-[#9CA3AF] uppercase">
+          <span className="flex items-center gap-1 text-sm/4 font-bold text-ink-soft">
             {colorOpen ? (
               <ChevronDown className="h-3 w-3" />
             ) : (
@@ -1005,7 +823,7 @@ export function InspectorDock({
             settings.contrast !== 100 ||
             settings.saturation !== 100 ||
             settings.hueShift !== 0) && (
-            <span className="font-mono text-[10px] text-[#60A5FA]">調整あり</span>
+            <span className="font-mono text-xs text-focus">調整あり</span>
           )}
         </button>
 
@@ -1057,13 +875,13 @@ export function InspectorDock({
                   hueShift: 0,
                 })
               }
-              className="text-[10px] font-medium text-[#60A5FA] hover:underline"
+              className="text-xs font-medium text-focus hover:underline"
             >
               色調をリセット
             </button>
           </div>
         )}
-      </section>
+      </section>}
 
       {/* Section 5: ENCODING & SLACK DIAGNOSTICS (Collapsible) */}
       <section>
@@ -1071,9 +889,9 @@ export function InspectorDock({
           type="button"
           onClick={() => setEncodingOpen((v) => !v)}
           aria-expanded={encodingOpen}
-          className="flex h-8 w-full items-center justify-between px-3 text-left hover:bg-[#191C21]"
+          className="flex h-8 w-full items-center justify-between px-3 text-left hover:bg-panel"
         >
-          <span className="flex items-center gap-1 text-[10px] font-bold tracking-[0.08em] text-[#9CA3AF] uppercase">
+          <span className="flex items-center gap-1 text-sm/4 font-bold text-ink-soft">
             {encodingOpen ? (
               <ChevronDown className="h-3 w-3" />
             ) : (
@@ -1081,58 +899,58 @@ export function InspectorDock({
             )}
             GIFエンコード設定
           </span>
-          <span className="font-mono text-[10px] text-[#9CA3AF]">
+          <span className="font-mono text-xs text-ink-muted">
             {settings.autoOptimize128KB ? '自動128KB' : '手動'} · {settings.maxColors}色
           </span>
         </button>
 
         {encodingOpen && (
           <div className="space-y-2.5 px-3 pb-4">
-            <label className="flex cursor-pointer items-center gap-2 text-[#D1D5DB]">
+            <label className="flex cursor-pointer items-center gap-2 text-ink-soft">
               <input
                 type="checkbox"
                 checked={settings.autoOptimize128KB}
                 onChange={(e) =>
                   onUpdateSettings({ autoOptimize128KB: e.target.checked })
                 }
-                className="accent-[#2563EB]"
+                className="accent-primary"
               />
               <span>128KB未満に自動最適化</span>
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2 text-[#D1D5DB]">
+            <label className="flex cursor-pointer items-center gap-2 text-ink-soft">
               <input
                 type="checkbox"
                 checked={settings.supersample}
                 onChange={(e) =>
                   onUpdateSettings({ supersample: e.target.checked })
                 }
-                className="accent-[#2563EB]"
+                className="accent-primary"
               />
               <span>4×スーパーサンプリング</span>
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2 text-[#D1D5DB]">
+            <label className="flex cursor-pointer items-center gap-2 text-ink-soft">
               <input
                 type="checkbox"
                 checked={settings.dither}
                 onChange={(e) => onUpdateSettings({ dither: e.target.checked })}
-                className="accent-[#2563EB]"
+                className="accent-primary"
               />
               <span>ディザリング</span>
             </label>
 
-            <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-              <span className="text-[#9CA3AF]">フレーム数</span>
-              <div className="grid grid-cols-2 rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
+            {settings.animation !== 'original' && <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+              <span className="text-ink-muted">コマ数</span>
+              <div className="grid grid-cols-2 rounded-xs border border-line bg-canvas p-0.5">
                 <button
                   type="button"
                   onClick={() => onUpdateSettings({ frameCountMode: 'auto' })}
                   aria-pressed={settings.frameCountMode === 'auto'}
-                  className={`h-5 rounded-[2px] text-[10px] ${
+                  className={`h-5 rounded-xs text-xs ${
                     settings.frameCountMode === 'auto'
-                      ? 'bg-[#23272F] text-white'
-                      : 'text-[#9CA3AF]'
+                      ? 'bg-primary-surface text-primary-ink'
+                      : 'text-ink-muted'
                   }`}
                 >
                   自動
@@ -1141,18 +959,18 @@ export function InspectorDock({
                   type="button"
                   onClick={() => onUpdateSettings({ frameCountMode: 'manual' })}
                   aria-pressed={settings.frameCountMode === 'manual'}
-                  className={`h-5 rounded-[2px] text-[10px] ${
+                  className={`h-5 rounded-xs text-xs ${
                     settings.frameCountMode === 'manual'
-                      ? 'bg-[#23272F] text-white'
-                      : 'text-[#9CA3AF]'
+                      ? 'bg-primary-surface text-primary-ink'
+                      : 'text-ink-muted'
                   }`}
                 >
                   手動
                 </button>
               </div>
-            </div>
+            </div>}
 
-            {settings.frameCountMode === 'manual' && (
+            {settings.animation !== 'original' && settings.frameCountMode === 'manual' && (
               <PropSlider
                 label="枚数"
                 min={6}
@@ -1167,7 +985,7 @@ export function InspectorDock({
             )}
 
             <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-              <span className="text-[#9CA3AF]">最大色数</span>
+              <span className="text-ink-muted">最大色数</span>
               <div className="grid grid-cols-5 gap-1">
                 {[16, 32, 64, 128, 256].map((c) => (
                   <button
@@ -1175,10 +993,10 @@ export function InspectorDock({
                     type="button"
                     onClick={() => onUpdateSettings({ maxColors: c })}
                     aria-pressed={settings.maxColors === c}
-                    className={`h-6 rounded-[2px] border font-mono text-[10px] ${
+                    className={`h-6 rounded-xs border font-mono text-xs ${
                       settings.maxColors === c
-                        ? 'border-[#3B82F6] bg-[#2563EB] text-white'
-                        : 'border-[#2A2E37] bg-[#0D0E10] text-[#9CA3AF]'
+                        ? 'border-primary-bright bg-primary-surface text-primary-ink'
+                        : 'border-edge bg-canvas text-ink-muted'
                     }`}
                   >
                     {c}
@@ -1197,7 +1015,7 @@ export function InspectorDock({
             />
 
             {gifResult && (
-              <div className="border border-[#26292E] bg-[#0D0E10] p-2 font-mono text-[10px] text-[#9CA3AF]">
+              <div className="border border-line bg-canvas p-2 font-mono text-xs text-ink-muted">
                 <div>
                   {gifResult.verification.width}×{gifResult.verification.height} ·{' '}
                   {gifResult.frameCount}f · {gifResult.actualDurationSec.toFixed(2)}s ·{' '}
@@ -1211,7 +1029,7 @@ export function InspectorDock({
                   · loop={gifResult.verification.loopCount === 0 ? '∞' : 'finite'}
                 </div>
                 {gifResult.optimizationNote && (
-                  <div className="mt-1 text-[#60A5FA]">
+                  <div className="mt-1 text-focus">
                     {gifResult.optimizationNote}
                   </div>
                 )}

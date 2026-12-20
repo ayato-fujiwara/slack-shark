@@ -36,20 +36,20 @@ const TOUR_STEPS: readonly TourStep[] = [
   {
     selector: '[data-tour="canvas-tools"]',
     preferredSide: 'bottom',
-    title: 'トリミング・切り抜き',
-    desc: 'トリミングや手動切り抜き、黒/白背景の切替はここから。',
+    title: 'トリミング・表示',
+    desc: '使う範囲のトリミングはここから。「表示」で黒/白背景や保存結果を確認できます。',
   },
   {
     selector: '[data-tour="inspector-dock"]',
     preferredSide: 'left',
     title: '速さ・AI透過・白フチ',
-    desc: '回転速度やAI背景透過、白フチなどを細かく調整できます。',
+    desc: 'モーションの周期や文字を調整できます。画像は背景を消したり、フチドリを付けたりできます。',
   },
   {
     selector: '[data-tour="export-actions"]',
     preferredSide: 'bottom',
     title: 'Slack用に保存',
-    desc: '128KB未満を目標に自動圧縮します。単体GIFや定番6種のZIPで保存できます。',
+    desc: 'PNGやGIFは128KB未満に自動調整します。「ほかの保存」から絵文字パックや連結タイルも選べます。',
   },
 ];
 
@@ -63,6 +63,7 @@ interface HoleRect {
 }
 
 interface OnboardingTourProps {
+  textOnly?: boolean;
   phase: OnboardingPhase;
   stepIndex: number;
   onStepChange: (nextIndex: number) => void;
@@ -141,6 +142,7 @@ function computeCardPosition(
 }
 
 export function OnboardingTour({
+  textOnly,
   phase,
   stepIndex,
   onStepChange,
@@ -148,7 +150,12 @@ export function OnboardingTour({
   onClose,
 }: OnboardingTourProps) {
   const safeIdx = Math.max(0, Math.min(TOUR_STEPS.length - 1, stepIndex));
-  const activeStep = TOUR_STEPS[safeIdx];
+  const step = TOUR_STEPS[safeIdx];
+  const activeStep = textOnly && safeIdx === 1
+    ? { ...step, title: '文字を編集', desc: '「文字を編集」で入力欄に移動できます。「表示」で背景を切り替えて読みやすさを確認しましょう。' }
+    : textOnly && safeIdx === 2
+      ? { ...step, selector: '#stamp-settings', title: '文字のデザイン', desc: '書体や文字色を選び、グラデーションや二重フチを追加できます。' }
+      : step;
 
   const welcomeDialogRef = useRef<HTMLDivElement | null>(null);
   const startBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -175,6 +182,12 @@ export function OnboardingTour({
       document.querySelector<HTMLElement>('[data-tour-trigger]')?.focus();
     }
   }, [phase, safeIdx]);
+
+  useLayoutEffect(() => {
+    if (phase !== 'spotlight' || !window.matchMedia('(width < 64rem)').matches) return;
+    const top = window.scrollY;
+    return () => window.scrollTo({ top, behavior: 'instant' });
+  }, [phase]);
 
   const measureTarget = useCallback(() => {
     if (phase !== 'spotlight') {
@@ -210,7 +223,11 @@ export function OnboardingTour({
   useLayoutEffect(() => {
     if (phase !== 'spotlight') return;
     const el = document.querySelector<HTMLElement>(activeStep.selector);
-    if (el) {
+    if (el && window.matchMedia('(width < 64rem)').matches) {
+      // A target can be inside the viewport but underneath the sticky header.
+      if (el.closest('header')) window.scrollTo({ top: 0, behavior: 'instant' });
+      else el.scrollIntoView({ behavior: 'instant', block: 'start' });
+    } else if (el) {
       const r = el.getBoundingClientRect();
       if (r.top < 0 || r.bottom > window.innerHeight) {
         el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -324,12 +341,12 @@ export function OnboardingTour({
       >
         <div
           ref={welcomeDialogRef}
-          className="max-h-full w-full max-w-[340px] overflow-y-auto rounded-[2px] border border-[#2D313A] bg-[#141619] p-4 shadow-2xl"
+          className="max-h-full w-full max-w-[340px] overflow-y-auto rounded-xs border border-edge bg-panel p-4 shadow-2xl"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div className="checker-dark flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-[#26292E] p-0.5">
+              <div className="checker-dark flex h-8 w-8 shrink-0 items-center justify-center rounded-xs border border-line p-0.5">
                 <img
                   src={SAMPLE_SHARK_THUMB_URL}
                   alt=""
@@ -338,7 +355,7 @@ export function OnboardingTour({
               </div>
               <h2
                 id="onboarding-welcome-title"
-                className="text-xs font-bold text-[#F3F4F6]"
+                className="text-xs font-bold text-ink"
               >
                 30秒でわかる操作ツアー
               </h2>
@@ -347,17 +364,17 @@ export function OnboardingTour({
               type="button"
               onClick={onClose}
               aria-label="閉じる"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] text-[#9CA3AF] transition hover:bg-[#23272E] hover:text-white"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-xs text-ink-muted transition hover:bg-hover hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          <div className="mt-3 flex items-center justify-between gap-1 rounded-[2px] border border-[#26292E] bg-[#0D0E10] px-2.5 py-2 text-[10.5px] font-medium text-[#D1D5DB]">
+          <div className="mt-3 flex items-center justify-between gap-1 rounded-xs border border-line bg-canvas px-2.5 py-2 text-xs font-medium text-ink-soft">
             <span>画像を入れる</span>
-            <ArrowRight className="h-3 w-3 shrink-0 text-[#60A5FA]" />
+            <ArrowRight className="h-3 w-3 shrink-0 text-focus" />
             <span>トリミング・透過</span>
-            <ArrowRight className="h-3 w-3 shrink-0 text-[#60A5FA]" />
+            <ArrowRight className="h-3 w-3 shrink-0 text-focus" />
             <span>GIF保存</span>
           </div>
 
@@ -366,14 +383,14 @@ export function OnboardingTour({
               ref={startBtnRef}
               type="button"
               onClick={onStartSampleTour}
-              className="h-8 w-full rounded-[2px] bg-[#2563EB] text-xs font-semibold text-white transition hover:bg-[#3B82F6]"
+              className="h-8 w-full rounded-xs bg-primary text-xs font-semibold text-white transition hover:bg-primary-bright"
             >
               サンプル画像でツアーを見る
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="h-7 w-full rounded-[2px] text-[11px] text-[#9CA3AF] transition hover:bg-[#1C1F24] hover:text-white"
+              className="h-7 w-full rounded-xs text-xs text-ink-muted transition hover:bg-raised hover:text-white"
             >
               スキップして始める
             </button>
@@ -442,7 +459,7 @@ export function OnboardingTour({
 
           {/* Glowing cutout border */}
           <div
-            className="pointer-events-none fixed z-50 rounded-[3px] border border-[#3B82F6] shadow-[0_0_0_1px_rgba(59,130,246,0.35),0_0_20px_rgba(37,99,235,0.3)] transition-all duration-150"
+            className="pointer-events-none fixed z-50 rounded-sm border border-primary-bright shadow-[0_0_0_1px_rgba(59,130,246,0.35),0_0_20px_rgba(37,99,235,0.3)] transition-all duration-150"
             style={{
               left: hole.left,
               top: hole.top,
@@ -461,20 +478,20 @@ export function OnboardingTour({
       {/* Floating Coachmark Card */}
       <div
         ref={cardRef}
-        className="fixed z-50 max-h-[calc(100vh-24px)] w-[264px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-[2px] border border-[#3B82F6]/60 bg-[#141619] p-3 shadow-2xl transition-all duration-150"
+        className="fixed z-50 max-h-[calc(100vh-24px)] w-[264px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-xs border border-primary-bright/60 bg-panel p-3 shadow-2xl transition-all duration-150"
         style={{ left: cardPos.left, top: cardPos.top }}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="font-mono text-[10px] font-bold text-[#60A5FA]">
+            <span className="font-mono text-xs font-bold text-focus">
               STEP {safeIdx + 1} / {TOUR_STEPS.length}
             </span>
             <div className="flex items-center gap-1">
               {TOUR_STEPS.map((s, idx) => (
                 <span
                   key={s.selector}
-                  className={`h-1.5 w-1.5 rounded-[1px] ${
-                    idx === safeIdx ? 'bg-[#3B82F6]' : 'bg-[#2D313A]'
+                  className={`h-1.5 w-1.5 rounded-xs ${
+                    idx === safeIdx ? 'bg-primary-bright' : 'bg-edge'
                   }`}
                 />
               ))}
@@ -484,7 +501,7 @@ export function OnboardingTour({
             type="button"
             onClick={onClose}
             aria-label="ツアーを閉じる"
-            className="inline-flex h-5 w-5 items-center justify-center rounded-[2px] text-[#9CA3AF] transition hover:bg-[#23272E] hover:text-white"
+            className="inline-flex h-5 w-5 items-center justify-center rounded-xs text-ink-muted transition hover:bg-hover hover:text-white"
           >
             <X className="h-3 w-3" />
           </button>
@@ -493,11 +510,11 @@ export function OnboardingTour({
         <div aria-live="polite" aria-atomic="true">
           <h3
             id="onboarding-step-title"
-            className="mt-1 text-xs font-bold text-[#F3F4F6]"
+            className="mt-1 text-xs font-bold text-ink"
           >
             {activeStep.title}
           </h3>
-          <p id="onboarding-step-desc" className="mt-1 text-[11px] leading-snug text-[#9CA3AF]">
+          <p id="onboarding-step-desc" className="mt-1 text-xs leading-snug text-ink-muted">
             {activeStep.desc}
           </p>
         </div>
@@ -509,7 +526,7 @@ export function OnboardingTour({
               if (safeIdx === 0) onClose();
               else onStepChange(safeIdx - 1);
             }}
-            className="h-6 rounded-[2px] px-2 text-[11px] text-[#9CA3AF] transition hover:bg-[#1C1F24] hover:text-white"
+            className="h-6 rounded-xs px-2 text-xs text-ink-muted transition hover:bg-raised hover:text-white"
           >
             {safeIdx === 0 ? 'スキップ' : '← 戻る'}
           </button>
@@ -520,7 +537,7 @@ export function OnboardingTour({
               if (safeIdx >= TOUR_STEPS.length - 1) onClose();
               else onStepChange(safeIdx + 1);
             }}
-            className="h-6 rounded-[2px] bg-[#2563EB] px-3 text-[11px] font-semibold text-white transition hover:bg-[#3B82F6]"
+            className="h-6 rounded-xs bg-primary px-3 text-xs font-semibold text-white transition hover:bg-primary-bright"
           >
             {safeIdx >= TOUR_STEPS.length - 1 ? '完了' : '次へ →'}
           </button>

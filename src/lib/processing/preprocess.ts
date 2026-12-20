@@ -113,6 +113,8 @@ export type PreprocessSettings = Pick<
   | 'animation'
   | 'cropRect'
   | 'selectedGifFrameIndex'
+  | 'originalStart'
+  | 'originalEnd'
   | 'cutoutEnabled'
   | 'cutoutThreshold'
   | 'cutoutExpandPx'
@@ -640,7 +642,10 @@ export function prepareMediaSource(
     const processedFrames: HTMLCanvasElement[] = [];
     const frameBBoxes: AlphaBBox[] = [];
 
-    for (const frame of media.frames) {
+    const start = Math.min(media.frames.length - 1, Math.max(0, settings.originalStart ?? 0));
+    const end = Math.max(start, settings.originalEnd ?? media.frames.length - 1);
+    const frames = media.frames.slice(start, end + 1);
+    for (const frame of frames) {
       let fCanvas = applySourceCropCanvas(frame.canvas, settings.cropRect);
       fCanvas = applyCutoutAndBgRemovalCanvas(fCanvas, settings, cutoutMask);
       fCanvas = applyColorAdjustmentsCanvas(fCanvas, {
@@ -783,14 +788,14 @@ export function prepareMediaSource(
       mec: sharedMec,
     }));
     const selIdx = Math.min(
-      Math.max(0, settings.selectedGifFrameIndex),
+      Math.max(0, settings.selectedGifFrameIndex - start),
       preparedFrames.length - 1,
     );
 
     return {
       ...preparedFrames[selIdx],
       frames: preparedFrames,
-      frameDelaysMs: media.frames.map((f) => f.delayMs),
+      frameDelaysMs: frames.map((f) => f.delayMs),
     };
   }
 

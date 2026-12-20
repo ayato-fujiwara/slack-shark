@@ -23,6 +23,12 @@ function button(page: Page, name: string | RegExp) {
   return page.getByRole('button', { name, exact: true });
 }
 
+/** Opens "ほかの保存" and returns the still-PNG item. */
+async function pngItem(page: Page) {
+  await button(page, /ほかの保存/).click();
+  return page.getByRole('menuitem', { name: /PNGで保存/ });
+}
+
 async function download(control: Locator, doubleClick = false) {
   const [file] = await Promise.all([
     control.page().waitForEvent('download'),
@@ -60,6 +66,7 @@ test.describe('高密度画面のプレビュー', () => {
     await button(page, '一時停止').click();
     const stage = page.getByRole('group', { name: /^メインプレビュー/ }).locator('canvas');
     await expect(stage).toHaveAttribute('width', '512');
+    await button(page, '表示').click();
     await button(page, '300%').click();
     await expect(stage).toHaveAttribute('width', '768');
     await expect(button(page, 'GIF保存')).toBeEnabled();
@@ -84,7 +91,7 @@ test('手動トリミングと透明余白の除去を重ねても、SVG原本�
     name: 'bars.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg),
   });
   await page.locator('[data-editor-trigger="crop"]').click();
-  await button(page, '中央 1:1').click();
+  await button(page, '中央を正方形で選ぶ').click();
   await button(page, 'この範囲で決定').click();
 
   const readBands = (row: Uint8Array | number[]) => {
@@ -110,7 +117,8 @@ test('手動トリミングと透明余白の除去を重ねても、SVG原本�
   await expect(page.getByText('見切れなし')).toBeVisible();
 
   await button(page, '静止画').click();
-  await button(page, '出力GIF').click();
+  await button(page, '表示').click();
+  await button(page, '出力PNG').click();
   const png = page.getByAltText('Slack Emoji Preview');
   const pngRow = await png.evaluate(async (img: HTMLImageElement) => {
     await img.decode();
@@ -130,37 +138,40 @@ test('手動トリミングと透明余白の除去を重ねても、SVG原本�
 test('キャンセルにフォーカスしてEnterを押すと、範囲と保存画像が元に戻る', async ({ page }) => {
   await page.getByLabel('画像ファイルアップロード').setInputFiles('e2e/fixtures/opaque.png');
   await button(page, '全体を使う').click();
-  const png = button(page, 'PNG');
-  const initial = await download(png);
+  const initial = await download(await pngItem(page));
   const crop = page.locator('[data-editor-trigger="crop"]');
   await crop.click();
-  await button(page, '中央 1:1').click();
-  await expect(png).toBeDisabled();
+  await button(page, '中央を正方形で選ぶ').click();
+  await expect(button(page, /ほかの保存/)).toBeDisabled();
   await button(page, 'キャンセル').press('Enter');
   await expect(crop).toBeFocused();
-  expect((await download(png)).equals(initial)).toBe(true);
+  expect((await download(await pngItem(page))).equals(initial)).toBe(true);
 });
 
 test('範囲の破棄を拒否すると手動調整を保持し、承認すると画面が切り替わる', async ({ page }) => {
   await page.getByLabel('画像ファイルアップロード').setInputFiles('e2e/fixtures/opaque.png');
-  await button(page, '中央 1:1').click();
+  await button(page, '中央を正方形で選ぶ').click();
   const frame = page.getByRole('group', { name: /^トリミング範囲/ });
   await frame.press('Shift+ArrowLeft');
   await frame.press('Alt+ArrowLeft');
   const bounds = /X 90 Y 1 幅 599 高さ 599/;
   await expect(frame).toHaveAccessibleName(bounds);
-  const speeds = button(page, /速度比較/);
-  const prompts: string[] = [];
-  page.on('dialog', dialog => {
-    prompts.push(dialog.message());
-    return prompts.length === 1 ? dialog.dismiss() : dialog.accept();
-  });
-  await speeds.click();
-  expect(prompts).toHaveLength(1);
+  const help = button(page, 'チュートリアルを表示');
+  const confirm = page.getByRole('alertdialog', { name: 'トリミングを中止して切り替えますか？' });
+  await help.click();
+  await expect(confirm).toContainText('調整中のトリミング範囲は破棄されます。');
+  // Focus starts on the choice that keeps the work, and Escape takes it too.
+  await expect(confirm.getByRole('button', { name: 'キャンセル' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(confirm).toBeHidden();
   await expect(frame).toHaveAccessibleName(bounds);
-  await speeds.click();
-  expect(prompts).toHaveLength(2);
-  await expect(button(page, /選択 .*ZIP書き出し/)).toBeVisible();
+  await help.click();
+  await confirm.getByRole('button', { name: 'キャンセル' }).click();
+  await expect(frame).toHaveAccessibleName(bounds);
+  await help.click();
+  await confirm.getByRole('button', { name: '破棄して切り替える' }).click();
+  await expect(confirm).toBeHidden();
+  await expect(page.getByText('動きを選ぶ', { exact: true })).toBeVisible();
 });
 
 test('元GIFの3つの位置と可変遅延を実ファイルに保持する', async ({ page }) => {
@@ -207,7 +218,7 @@ test('追加した9種類を選んで保存すると、絵文字名と周期が�
 test('連打してもGIFとPNGを各1件だけダウンロードする', async ({ page, downloads }) => {
   await page.getByLabel('画像ファイルアップロード').setInputFiles('e2e/fixtures/moving.gif');
   await download(button(page, 'GIF保存'), true);
-  await download(button(page, 'PNG'), true);
+  await download(await pngItem(page), true);
   expect(downloads.map(file => file.suggestedFilename())).toEqual(['moving_orig.gif', 'moving_static.png']);
 });
 
@@ -222,7 +233,8 @@ test('容量超過のGIFだけを拒否し、自動最適化で保存可能に�
   const gif = button(page, 'GIF保存');
   await expect(gif).toHaveAttribute('title', /容量を128KB未満/);
   await expect(gif).toBeDisabled();
-  await expect(button(page, 'PNG')).toBeEnabled();
+  await expect(await pngItem(page)).toBeEnabled();
+  await page.keyboard.press('Escape');
   await optimize.check();
   checkGif(await download(gif), 3000);
 });
@@ -230,8 +242,8 @@ test('容量超過のGIFだけを拒否し、自動最適化で保存可能に�
 test('6速度ZIPの生成を中止し、再試行した1件だけに正しい6速度が入る', async ({ page, downloads }) => {
   await page.getByText('イラスト (.ai)', { exact: true }).click();
   await expect(button(page, 'GIF保存')).toBeEnabled();
-  await button(page, /速度比較/).click();
-  const zip = button(page, /選択 \(6\) をZIP書き出し/);
+  await button(page, '6段階の速度を見比べる').click();
+  const zip = button(page, /選択 \(6\) をZIP保存/);
   await zip.click();
   await button(page, '中止').click();
   await expect(zip).toBeEnabled();

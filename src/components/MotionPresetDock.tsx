@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useStampFontEpoch } from '../hooks/useStampFontEpoch';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import {
   ANIMATION_CATEGORIES,
   ANIMATION_PRESETS,
 } from '../lib/animations/registry';
 import {
+  posterProgress,
   drawMotionTileFrame,
   prepareOriginalTile,
   prepareThumbnailSprite,
@@ -21,6 +24,7 @@ import type {
 interface MotionPresetDockProps {
   media: LoadedMedia;
   prepared: PreparedSource;
+  stillPrepared: PreparedSource;
   settings: EditorSettings;
   previewTheme: PreviewTheme;
   hasCustomDuration: boolean;
@@ -31,7 +35,8 @@ const TILE_SIZE = 72;
 
 export function MotionPresetDock({
   media,
-  prepared,
+  prepared: originalSource,
+  stillPrepared: prepared,
   settings,
   previewTheme,
   hasCustomDuration,
@@ -66,12 +71,19 @@ export function MotionPresetDock({
     };
   }, [prepared]);
 
+  const stampFontEpoch = useStampFontEpoch();
+  const reducedMotion = usePrefersReducedMotion();
+  const hoverRef = useRef<AnimationId | null>(null);
   const baseSprite = useMemo(() => prepareThumbnailSprite(prepared, 112), [prepared]);
   const sprite = hiResDetail?.base === prepared ? hiResDetail.sprite : baseSprite;
 
   const originalAt = useMemo(
-    () => prepareOriginalTile(media.frames, prepared.frames, settings.cropRect),
-    [media.frames, prepared.frames, settings.cropRect],
+    () => prepareOriginalTile(
+      media.frames, originalSource.frames, settings.cropRect,
+      settings.originalSpeed, settings.originalStart, settings.originalEnd,
+    ),
+    [media.frames, originalSource.frames, settings.cropRect,
+      settings.originalSpeed, settings.originalStart, settings.originalEnd],
   );
   const hasOriginalGif = originalAt !== null;
 
@@ -96,13 +108,19 @@ export function MotionPresetDock({
     };
     const originalCtx = canvasMapRef.current.get('original')?.getContext('2d');
     let lastFrame: ThumbnailSprite | undefined;
+    // Only the chosen motion and the one under the pointer play. The rest hold a still frame.
+    const stills = new Set<AnimationId>();
+    const plays = (id: AnimationId) => id === settings.animation || (!reducedMotion && hoverRef.current === id);
 
     const renderAll = (now: number) => {
       // A GIF frame may last only 20ms. Check each rAF, but paint only changes.
-      if (originalAt && originalCtx) {
-        const frame = originalAt(now - start);
-        if (frame !== lastFrame) {
-          drawMotionTileFrame(originalCtx, TILE_SIZE, frame, 'original', 0, tileSettings);
+      if (originalAt && originalCtx && !(stills.has('original') && !plays('original'))) {
+        const playing = plays('original');
+        if (playing) stills.delete('original'); else stills.add('original');
+        const frame = originalAt(playing ? now - start : 0);
+        if (frame !== lastFrame || (settings.originalEffects?.length && now - lastPaint >= 33)) {
+          const progress = (now - start) / originalAt.durationMs;
+          drawMotionTileFrame(originalCtx, TILE_SIZE, frame, 'original', progress, tileSettings);
           lastFrame = frame;
         }
       }
@@ -120,7 +138,11 @@ export function MotionPresetDock({
               ? settings.durationSec
               : preset.defaultDurationSec;
           const durMs = Math.max(180, durSec * 1000);
-          const progress = preset.isAnimated ? ((now - start) % durMs) / durMs : 0;
+          const playing = plays(preset.id);
+          if (!playing && stills.has(preset.id)) continue;
+          if (playing) stills.delete(preset.id); else stills.add(preset.id);
+          const progress = !playing ? posterProgress(preset.id, preset.isAnimated)
+            : preset.isAnimated ? ((now - start) % durMs) / durMs : 0;
 
           drawMotionTileFrame(ctx, TILE_SIZE, sprite, preset.id, progress, tileSettings);
         }
@@ -131,39 +153,51 @@ export function MotionPresetDock({
     // Draw initial frame immediately before rAF ticks
     renderAll(start);
     return () => cancelAnimationFrame(rafId);
-  }, [sprite, originalAt, visiblePresets, settings, hasCustomDuration]);
+  }, [sprite, originalAt, visiblePresets, settings, hasCustomDuration, stampFontEpoch, reducedMotion]);
+
+  // Keep the chosen motion in view inside the phone's swipeable row, without moving the page.
+  const tileRowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = tileRowRef.current;
+    const tile = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!row || !tile || row.scrollWidth <= row.clientWidth) return;
+    const rowBox = row.getBoundingClientRect();
+    const box = tile.getBoundingClientRect();
+    if (box.left < rowBox.left + 8) row.scrollLeft -= rowBox.left + 8 - box.left;
+    else if (box.right > rowBox.right - 8) row.scrollLeft += box.right - rowBox.right + 8;
+  }, [settings.animation, categoryFilter]);
 
   const tileStageClass =
     previewTheme === 'light'
-      ? 'bg-[#FFFFFF]'
+      ? 'bg-white'
       : previewTheme === 'checker'
         ? 'checker-dark'
-        : 'bg-[#1A1D21]';
+        : 'bg-slack-dark';
 
   return (
     <aside
-      data-tour="motion-dock"
-      className="flex w-full shrink-0 flex-col border-b border-[#26292E] bg-[#141619] lg:w-[268px] xl:w-[272px] lg:border-r lg:border-b-0"
+      id="motion-settings" data-tour="motion-dock"
+      className="flex w-full shrink-0 flex-col border-b border-line bg-panel lg:w-[268px] xl:w-[272px] lg:border-r lg:border-b-0"
     >
-      <div className="flex h-8 shrink-0 items-center justify-between border-b border-[#26292E] px-2.5">
-        <span className="text-[10px] font-bold tracking-[0.08em] text-[#9CA3AF] uppercase">
+      <div className="flex h-8 shrink-0 items-center justify-between border-b border-line px-2.5">
+        <span className="text-sm/4 font-bold text-ink-soft">
           モーション一覧
         </span>
-        <span className="font-mono text-[10px] tabular-nums text-[#9CA3AF]">
+        <span className="font-mono text-xs tabular-nums text-ink-muted">
           {visiblePresets.length}
         </span>
       </div>
 
       {/* Category Filter Strip */}
-      <div className="flex flex-wrap gap-0.5 border-b border-[#26292E] px-1.5 py-1 text-[11px] lg:py-1.5 lg:text-[9.5px]">
+      <div className="flex gap-0.5 overflow-x-auto border-b border-line px-1.5 py-1 text-xs [scrollbar-width:none] lg:overflow-visible lg:py-1.5">
         <button
           type="button"
           aria-pressed={categoryFilter === 'all'}
           onClick={() => setCategoryFilter('all')}
-          className={`min-h-7 whitespace-nowrap rounded-[2px] px-1.5 py-0.5 font-medium tracking-[-0.02em] transition lg:min-h-0 lg:px-1 ${
+          className={`min-h-7 whitespace-nowrap rounded-xs px-2 py-0.5 font-medium tracking-[-0.02em] transition lg:min-h-6 lg:px-1.5 ${
             categoryFilter === 'all'
-              ? 'bg-[#2563EB] text-white'
-              : 'text-[#9CA3AF] hover:bg-[#1E2128] hover:text-[#E5E7EB]'
+              ? 'bg-primary-surface text-primary-ink'
+              : 'text-ink-muted hover:bg-raised hover:text-ink'
           }`}
         >
           すべて
@@ -174,10 +208,10 @@ export function MotionPresetDock({
             type="button"
             aria-pressed={categoryFilter === cat.id}
             onClick={() => setCategoryFilter(cat.id)}
-            className={`min-h-7 whitespace-nowrap rounded-[2px] px-1.5 py-0.5 font-medium tracking-[-0.02em] transition lg:min-h-0 lg:px-1 ${
+            className={`min-h-7 whitespace-nowrap rounded-xs px-2 py-0.5 font-medium tracking-[-0.02em] transition lg:min-h-6 lg:px-1.5 ${
               categoryFilter === cat.id
-                ? 'bg-[#2563EB] text-white'
-                : 'text-[#9CA3AF] hover:bg-[#1E2128] hover:text-[#E5E7EB]'
+                ? 'bg-primary-surface text-primary-ink'
+                : 'text-ink-muted hover:bg-raised hover:text-ink'
             }`}
           >
             {cat.label}
@@ -185,11 +219,10 @@ export function MotionPresetDock({
         ))}
       </div>
 
-      {/* Let the page scroll on mobile. Only the desktop sidebar needs its own scrollbar. */}
+      {/* Phones get one swipeable row so the canvas stays near the top. The desktop sidebar keeps its grid. */}
       <div
-        className={`grid auto-rows-max grid-cols-4 gap-1.5 p-2 sm:grid-cols-6 lg:flex-1 lg:grid-cols-3 lg:content-start lg:overflow-y-auto ${
-          visiblePresets.length > 16 ? 'min-[22.5rem]:grid-cols-5' : ''
-        }`}
+        ref={tileRowRef}
+        className="flex snap-x gap-1.5 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:thin] lg:grid lg:flex-1 lg:auto-rows-max lg:grid-cols-3 lg:content-start lg:overflow-x-hidden lg:overflow-y-auto"
       >
         {visiblePresets.map((preset) => {
           const active = settings.animation === preset.id;
@@ -199,17 +232,21 @@ export function MotionPresetDock({
               type="button"
               aria-pressed={active}
               onClick={() => onSelectAnimation(preset.id)}
+              onPointerEnter={e => { if (e.pointerType === 'mouse') hoverRef.current = preset.id; }}
+              onPointerLeave={() => { if (hoverRef.current === preset.id) hoverRef.current = null; }}
+              onFocus={e => { if (e.currentTarget.matches(':focus-visible')) hoverRef.current = preset.id; }}
+              onBlur={() => { if (hoverRef.current === preset.id) hoverRef.current = null; }}
               title={preset.id === 'original' && !active
                 ? '元の色と透明度で再生。選択すると編集結果を表示'
                 : preset.shortDesc}
-              className={`group flex flex-col overflow-hidden rounded-[2px] border text-left transition ${
+              className={`group flex w-[76px] shrink-0 snap-start flex-col overflow-hidden rounded-xs border text-left transition lg:w-auto lg:shrink ${
                 active
-                  ? 'border-[#3B82F6] bg-[#131E33] ring-1 ring-[#3B82F6]/40'
-                  : 'border-[#26292E] bg-[#0D0E10] hover:border-[#3D424D]'
+                  ? 'border-primary-bright bg-primary-surface ring-1 ring-primary-bright/40'
+                  : 'border-line bg-canvas hover:border-edge-strong'
               }`}
             >
               <div
-                className={`flex h-12 w-full shrink-0 items-center justify-center p-0.5 sm:h-14 lg:aspect-square lg:h-auto lg:p-1 ${tileStageClass}`}
+                className={`flex h-16 w-full shrink-0 items-center justify-center p-0.5 lg:aspect-square lg:h-auto lg:p-1 ${tileStageClass}`}
               >
                 <canvas
                   ref={(el) => {
@@ -222,10 +259,10 @@ export function MotionPresetDock({
                 />
               </div>
               <div
-                className={`flex h-5 shrink-0 items-center justify-center border-t px-0.5 text-[11px] font-medium lg:justify-start lg:px-1.5 lg:text-[10px] ${
+                className={`flex h-6 shrink-0 items-center justify-center border-t px-0.5 text-xs font-medium lg:h-5 lg:justify-start lg:px-1.5 ${
                   active
-                    ? 'border-[#3B82F6]/50 bg-[#1B2B47] text-white'
-                    : 'border-[#22252B] bg-[#141619] text-[#D1D5DB] group-hover:text-white'
+                    ? 'border-primary-bright/50 bg-primary-surface text-white'
+                    : 'border-hover bg-panel text-ink-soft group-hover:text-white'
                 }`}
               >
                 <span className="truncate">{preset.label}</span>

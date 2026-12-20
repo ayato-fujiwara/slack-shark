@@ -1,12 +1,19 @@
+import { suggestOutline } from './lib/processing/edgeContrast';
+import { decodeGifForPlayback } from './lib/export/gifDecoder';
 import { AlertCircle, X } from 'lucide-react';
 import {
-  useCallback,
+  useMemo, useCallback,
   useEffect,
   useRef,
   useState,
   type ChangeEvent,
   type DragEvent,
 } from 'react';
+import { PackDialog } from './components/PackDialog';
+import { TileDialog } from './components/TileDialog';
+import { MultiImageDialog } from './components/MultiImageDialog';
+import { ZipChecklist } from './components/ZipChecklist';
+import { hasStamp } from './lib/animations/stamp';
 import { CanvasViewport } from './components/CanvasViewport';
 import { CropEditorCanvas } from './components/CropEditorCanvas';
 import { ExportToast } from './components/ExportToast';
@@ -46,9 +53,14 @@ export function App() {
     }
   });
   const [tourStep, setTourStep] = useState(0);
+  const [dialog, setDialog] = useState<'pack' | 'tiles' | null>(null);
+  const [multipleFiles, setMultipleFiles] = useState<File[]>([]);
   const [matrixBusy, setMatrixBusy] = useState(false);
   const {
     media,
+    stillPrepared, history, pack, setPack, cancelStarterZip,
+    speedIds, setSpeedIds, originalSpeedIds, setOriginalSpeedIds,
+    compareOriginal, setCompareOriginal,
     uncroppedBaseCanvas,
     rawBaseCanvas,
     prepared,
@@ -74,7 +86,6 @@ export function App() {
     skipOrCancelCrop,
     setCropDraftDirty,
     requestLeaveCrop,
-    clearCrop,
     maskEditMode,
     setMaskEditMode,
     hasOpaqueBg,
@@ -117,8 +128,23 @@ export function App() {
     downloadStarterZip,
     lastExport,
     dismissLastExport,
-    notifyExportComplete,
+    notifyExportComplete, notifyBatchComplete,
   } = useEmojiStudio();
+
+  const decodedGif = useMemo(() => {
+    if (!gifResult) return null;
+    try { return decodeGifForPlayback(gifResult.bytes); } catch { return null; }
+  }, [gifResult]);
+  const suggestedOutline = useMemo(() => {
+    if (settings.animation === 'static' || !decodedGif) return pngResult?.suggestedOutline;
+    const { frames, width, height } = decodedGif;
+    return suggestOutline(frames.map(f => f.rgba), width, height);
+  }, [decodedGif, settings.animation, pngResult]);
+
+  useEffect(() => {
+    if (!media?.textOnly || window.innerWidth >= 1024) return;
+    document.getElementById('stamp-settings')?.scrollIntoView({ block: 'center' });
+  }, [media]);
 
   const showResume = !media && recovery.showResume;
   const visibleTour = tourPhase === 'welcome' && (recovery.checking || showResume)
@@ -128,12 +154,12 @@ export function App() {
   }, [showResume, tourPhase]);
 
   const loadUserFile = useCallback(
-    (file: File) => {
+    (file: File, signal?: AbortSignal) => {
       if (tourPhase !== 'closed') {
         markOnboardingSeen();
         setTourPhase('closed');
       }
-      return handleLoadFile(file);
+      return handleLoadFile(file, signal);
     },
     [handleLoadFile, tourPhase],
   );
@@ -171,45 +197,42 @@ export function App() {
     setActiveTab,
   ]);
 
-  // Global clipboard paste support (Ctrl+V / Cmd+V)
+  const loadFiles = useCallback((files: File[]) => {
+    if (files.length === 1) return loadUserFile(files[0]);
+    if (files.length > 1) {
+      markOnboardingSeen();
+      setTourPhase('closed');
+      setMultipleFiles(files);
+    }
+  }, [loadUserFile]);
+
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (const item of items) {
-        if (item.kind === 'file') {
-          const file = item.getAsFile();
-          if (file) {
-            e.preventDefault();
-            loadUserFile(file);
-            return;
-          }
-        }
-      }
+      if (!e.clipboardData?.files.length) return;
+      e.preventDefault();
+      loadFiles(Array.from(e.clipboardData.files));
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [loadUserFile]);
+  }, [loadFiles]);
 
   const openFilePicker = () => {
     fileInputRef.current?.click();
   };
 
   const handleFileInput = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) loadUserFile(file);
+    loadFiles(Array.from(e.target.files ?? []));
     e.target.value = '';
   };
 
   const handleGlobalDrop = (e: DragEvent<HTMLDivElement>) => {
     if (!media && !showResume) return;
     e.preventDefault();
-    const file = e.dataTransfer.files?.[0];
-    if (file) loadUserFile(file);
+    loadFiles(Array.from(e.dataTransfer.files));
   };
 
-  const handleOpenHelp = () => {
-    if (!requestLeaveCrop()) return;
+  const handleOpenHelp = async () => {
+    if (!(await requestLeaveCrop())) return;
     if (showResume) recovery.startFresh();
     if (media) {
       setMaskEditMode(false);
@@ -225,8 +248,8 @@ export function App() {
     }
   };
 
-  const handleStartSampleTour = () => {
-    if (!requestLeaveCrop()) return;
+  const handleStartSampleTour = async () => {
+    if (!(await requestLeaveCrop())) return;
     markOnboardingSeen();
     if (media) {
       setMaskEditMode(false);
@@ -243,6 +266,12 @@ export function App() {
     }
   };
 
+  const openSpeedCompare = async () => {
+    if (!(await requestLeaveCrop())) return;
+    setMaskEditMode(false);
+    setActiveTab('speed-compare');
+  };
+
   const handleCloseTour = () => {
     markOnboardingSeen();
     setTourPhase('closed');
@@ -250,7 +279,7 @@ export function App() {
 
   return (
     <div
-      className="flex min-h-screen flex-col bg-[#0D0E10] text-[#E5E7EB] lg:h-screen lg:overflow-hidden"
+      className="flex min-h-screen flex-col bg-canvas text-ink lg:h-screen lg:overflow-hidden"
       onDragOver={(e) => {
         if (media || showResume) e.preventDefault();
       }}
@@ -262,6 +291,7 @@ export function App() {
       >
       <input
         ref={fileInputRef}
+        multiple
         type="file"
         accept=".slackshark,.ai,.psd,.png,.jpg,.jpeg,.heic,.heif,.gif,.svg,.webp,.pdf,image/*,image/heic,image/heif,application/pdf"
         onChange={handleFileInput}
@@ -280,14 +310,14 @@ export function App() {
         isCustomEmojiName={isCustomEmojiName}
         activeTab={activeTab}
         cropEditMode={cropEditMode}
-        isSourceEmpty={Boolean(prepared?.bbox.isEmpty)}
+        isSourceEmpty={Boolean(prepared?.bbox.isEmpty && !hasStamp(settings))}
         encodeError={encodeError}
         zipProgress={zipProgress}
-        onChangeTab={(tab) => {
-          if (!requestLeaveCrop()) return;
-          setMaskEditMode(false);
-          setActiveTab(tab);
-        }}
+        copyDisabled={isEncoding || !!encodeError || loadingFile}
+        onBackToEditor={() => setActiveTab('editor')}
+        onOpenSpeedCompare={openSpeedCompare}
+        onOpenPack={() => setDialog('pack')}
+        onOpenTiles={() => setDialog('tiles')}
         onPickNewFile={openFilePicker}
         onLoadSample={loadSample}
         onOpenHelp={handleOpenHelp}
@@ -300,11 +330,11 @@ export function App() {
         isExportingZip={isExportingZip}
         onDownloadPrimary={downloadPrimary}
         onDownloadPng={downloadStaticPng}
-        onDownloadZipPack={downloadStarterZip}
+        onDownloadStarterZip={() => void downloadStarterZip()}
       />
 
       {recovery.error && (
-        <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-amber-800 bg-[#282018] px-3 py-2 text-xs text-amber-200">
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-warning-edge bg-warning-surface px-3 py-2 text-xs text-warning-ink">
           <AlertCircle className="size-4 shrink-0" />
           <span>{recovery.error}</span>
           <button type="button" onClick={recovery.dismissError} aria-label="保存のお知らせを閉じる" className="ml-auto p-1">
@@ -313,28 +343,36 @@ export function App() {
         </div>
       )}
       {recovery.notice && (
-        <div role="status" className="pointer-events-none fixed inset-x-4 bottom-6 z-50 mx-auto w-fit max-w-[90vw] truncate rounded-[4px] border border-[#343A45] bg-[#171A1F] px-4 py-3 text-xs text-white shadow-xl">
+        <div role="status" className="pointer-events-none fixed inset-x-4 bottom-6 z-50 mx-auto w-fit max-w-[90vw] truncate rounded-sm border border-edge-strong bg-panel px-4 py-3 text-xs text-white shadow-xl">
           {recovery.notice}
         </div>
       )}
-      {lastExport && (
+      {isExportingZip && (
+        <div className="fixed inset-x-3 bottom-20 z-50 mx-auto flex w-fit items-center gap-4 rounded-sm border border-edge-strong bg-panel px-4 py-2 text-xs shadow-xl">
+          ZIP作成中 {zipProgress?.current}/{zipProgress?.total}
+          <button type="button" className="min-h-8 text-primary-ink" onClick={cancelStarterZip}>ZIPを中止</button>
+        </div>
+      )}
+      {lastExport?.kind === 'zip' ? (
+        <ZipChecklist blob={lastExport.blob} fileName={lastExport.fileName} onClose={dismissLastExport} />
+      ) : lastExport && (
         <ExportToast exportInfo={lastExport} onClose={dismissLastExport} />
       )}
 
       {(encodeError || zipError) && (
         <div
           role="alert"
-          className="flex shrink-0 items-center justify-between gap-3 border-b border-[#7F1D1D] bg-[#2A1215] px-3 py-2 text-xs text-[#FCA5A5]"
+          className="flex shrink-0 items-center justify-between gap-3 border-b border-danger-edge bg-danger-surface px-3 py-2 text-xs text-danger-ink"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0 text-[#F87171]" />
+            <AlertCircle className="h-4 w-4 shrink-0 text-danger" />
             <span className="min-w-0 break-words">{encodeError || zipError}</span>
           </div>
           <button
             type="button"
             onClick={encodeError ? retryEncoding : downloadStarterZip}
             disabled={!encodeError && (matrixBusy || isExportingZip || isEncoding)}
-            className="inline-flex h-6 shrink-0 items-center rounded-[2px] border border-[#991B1B] bg-[#451A1F] px-2.5 text-[11px] font-semibold text-white transition hover:bg-[#7F1D1D]"
+            className="inline-flex h-6 shrink-0 items-center rounded-xs border border-danger-edge bg-danger-surface px-2.5 text-xs font-semibold text-white transition hover:bg-danger-edge"
           >
             {encodeError ? '再試行' : 'ZIPを再試行'}
           </button>
@@ -349,17 +387,17 @@ export function App() {
       {loadError && (
         <div
           role="alert"
-          className="flex shrink-0 items-center justify-between gap-3 border-b border-[#7F1D1D] bg-[#2A1215] px-3 py-2 text-xs text-[#FCA5A5]"
+          className="flex shrink-0 items-center justify-between gap-3 border-b border-danger-edge bg-danger-surface px-3 py-2 text-xs text-danger-ink"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0 text-[#F87171]" />
+            <AlertCircle className="h-4 w-4 shrink-0 text-danger" />
             <span className="break-words">{loadError}</span>
           </div>
           <button
             type="button"
             onClick={dismissLoadError}
             aria-label="エラーを閉じる"
-            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-[#FCA5A5] transition hover:bg-[#451A1F] hover:text-white"
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-xs text-danger-ink transition hover:bg-danger-surface hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -370,6 +408,7 @@ export function App() {
         <ResumeProject recovery={recovery} loading={loadingFile} />
       ) : !media ? (
         <CanvasViewport
+          onStartText={() => handleLoadFile('text-only')}
           media={null}
           prepared={null}
           settings={settings}
@@ -389,7 +428,7 @@ export function App() {
           onRunAutoCutout={runAutoCutout}
           onOpenMaskBrush={openMaskBrushEditor}
           onUpdateSettings={updateSettings}
-          onFileSelected={loadUserFile}
+          onFilesSelected={loadFiles}
           onPickNewFile={openFilePicker}
           onLoadSample={loadSample}
         />
@@ -421,9 +460,10 @@ export function App() {
           onUpdateSettings={updateSettings}
           onExit={() => setMaskEditMode(false)}
         />
-      ) : !prepared ? null : activeTab === 'editor' ? (
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      ) : !prepared || !stillPrepared ? null : activeTab === 'editor' ? (
+        <div className="studio-workspace flex min-h-0 flex-1 flex-col lg:flex-row">
           <MotionPresetDock
+            stillPrepared={stillPrepared}
             media={media}
             prepared={prepared}
             settings={settings}
@@ -440,7 +480,9 @@ export function App() {
             prepared={prepared}
             settings={settings}
             previewTheme={previewTheme}
-            sourceView={sourceView}
+            sourceView={isEncoding ? 'live' : sourceView}
+            history={history}
+            decodedGif={isEncoding ? null : decodedGif}
             eyedropperActive={eyedropperActive}
             hasOpaqueBg={hasOpaqueBg}
             aiCutoutStatus={aiCutoutStatus}
@@ -455,12 +497,17 @@ export function App() {
             onRunAutoCutout={runAutoCutout}
             onOpenMaskBrush={openMaskBrushEditor}
             onUpdateSettings={updateSettings}
-            onFileSelected={loadUserFile}
+            onFilesSelected={loadFiles}
             onPickNewFile={openFilePicker}
             onLoadSample={loadSample}
           />
 
           <InspectorDock
+            hasOpaqueBg={hasOpaqueBg}
+            onOpenSpeedCompare={openSpeedCompare}
+            onResetDuration={hasCustomDuration ? () => selectAnimation(settings.animation, true) : undefined}
+            previousNames={recovery.recent.map(entry => entry.name)}
+            suggestedOutline={isEncoding || prepared.bbox.isEmpty ? undefined : suggestedOutline}
             media={media}
             settings={settings}
             autoEmojiName={autoEmojiName}
@@ -472,8 +519,6 @@ export function App() {
             aiCutoutStatus={aiCutoutStatus}
             onChangeEmojiName={setCustomEmojiName}
             onResetEmojiName={resetEmojiNameToAuto}
-            onOpenCropEditor={openCropEditor}
-            onClearCrop={clearCrop}
             onToggleEyedropper={setEyedropperActive}
             onRunAutoCutout={runAutoCutout}
             onToggleMaskEdit={() => {
@@ -489,6 +534,15 @@ export function App() {
         </div>
       ) : (
         <SpeedMatrixView
+          stillPrepared={stillPrepared}
+          selectedIds={compareOriginal && settings.animation === 'original' ? originalSpeedIds : speedIds}
+          onChangeSelectedIds={compareOriginal && settings.animation === 'original' ? setOriginalSpeedIds : setSpeedIds}
+          compareOriginal={compareOriginal}
+          onChangeCompareOriginal={setCompareOriginal}
+          onPickOriginalSpeed={speed => {
+            updateSettings({ originalSpeed: speed });
+            setActiveTab('editor');
+          }}
           media={media}
           processing={loadingFile || aiCutoutStatus.running || isExportingZip}
           onBusyChange={setMatrixBusy}
@@ -512,7 +566,23 @@ export function App() {
 
       </div>
 
+      {media && prepared && stillPrepared && (
+        <>
+          <PackDialog open={dialog === 'pack'} onClose={() => setDialog(null)}
+            media={media} prepared={stillPrepared} settings={settings}
+            pack={pack} onChange={setPack} onExportComplete={notifyExportComplete} />
+          <TileDialog open={dialog === 'tiles'} onClose={() => setDialog(null)}
+            prepared={prepared} settings={settings} onExportComplete={notifyExportComplete} />
+        </>
+      )}
+      {multipleFiles.length > 0 && (
+        <MultiImageDialog files={multipleFiles} settings={settings}
+          onClose={() => setMultipleFiles([])} onExportComplete={notifyBatchComplete}
+          onOpenGif={loadUserFile} />
+      )}
+
       <OnboardingTour
+        textOnly={media?.textOnly}
         phase={visibleTour}
         stepIndex={tourStep}
         onStepChange={setTourStep}

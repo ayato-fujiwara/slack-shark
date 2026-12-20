@@ -1,11 +1,15 @@
+import { MobilePreview } from './MobilePreview';
+import { useDismiss } from '../hooks/useDismiss';
+import { originalTimeline } from '../lib/export/originalSpeed';
+import { hasStamp } from '../lib/animations/stamp';
+import type { useEditorHistory } from '../hooks/useEditorHistory';
 import {
+  Undo2, Redo2, ScanEye, Eye, ChevronDown,
   ChevronLeft,
   ChevronRight,
   Crop,
   FolderOpen,
-  Move,
   Pause,
-  Pipette,
   Play,
   Scissors,
   X,
@@ -29,7 +33,7 @@ import {
   type RenderSource,
 } from '../lib/animations/renderer';
 import {
-  decodeGifForPlayback,
+  type DecodedGifPlayback,
   findFrameIndexAtTimeMs,
   getFrameStartProgress,
 } from '../lib/export/gifDecoder';
@@ -69,7 +73,10 @@ interface CanvasViewportProps {
   onRunAutoCutout: () => void;
   onOpenMaskBrush: () => void;
   onUpdateSettings: (patch: Partial<EditorSettings>) => void;
-  onFileSelected: (file: File) => void;
+  decodedGif?: DecodedGifPlayback | null;
+  onFilesSelected: (files: File[]) => void;
+  onStartText?: () => void;
+  history?: ReturnType<typeof useEditorHistory>;
   onPickNewFile: () => void;
   onLoadSample: (id: SampleId) => void;
 }
@@ -94,13 +101,24 @@ export function CanvasViewport({
   onRunAutoCutout,
   onOpenMaskBrush,
   onUpdateSettings,
-  onFileSelected,
+  onFilesSelected, onStartText, history, decodedGif,
   onPickNewFile,
   onLoadSample,
 }: CanvasViewportProps) {
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
   const [zoomPct, setZoomPct] = useState<100 | 200 | 300>(200);
+  const [comparing, setComparing] = useState(false);
+  // Showing the original is a quick look: any edit returns to the result being edited.
+  useEffect(() => setComparing(false), [settings, media]);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const viewMenuRef = useRef<HTMLDivElement | null>(null);
+  const closeViewMenu = useCallback(() => setViewMenuOpen(false), []);
+  useDismiss(viewMenuRef, viewMenuOpen, closeViewMenu);
+  const mobileDark = useRef<HTMLCanvasElement>(null);
+  const mobileLight = useRef<HTMLCanvasElement>(null);
+  const mobileLargeDark = useRef<HTMLCanvasElement>(null);
+  const mobileLargeLight = useRef<HTMLCanvasElement>(null);
   const [progress, setProgress] = useState(0);
   const [isDraggingOffset, setIsDraggingOffset] = useState(false);
   const [wellSize, setWellSize] = useState({ width: 640, height: 480, pixelRatio: 1 });
@@ -235,14 +253,9 @@ export function CanvasViewport({
     };
   }, [hasLoadedEditor]);
 
-  const decodedGif = useMemo(() => {
-    if (!gifResult) return null;
-    try {
-      return decodeGifForPlayback(gifResult.bytes);
-    } catch {
-      return null;
-    }
-  }, [gifResult]);
+  const original = useMemo(() => settings.animation === 'original' && prepared?.frameDelaysMs?.length
+    ? originalTimeline(prepared.frameDelaysMs, settings.originalSpeed) : null,
+  [prepared, settings.animation, settings.originalSpeed]);
 
   const isEncodedGifView =
     sourceView === 'encoded' &&
@@ -252,7 +265,7 @@ export function CanvasViewport({
   const encodedStaticSrc =
     settings.animation === 'static' ? pngResult?.url : undefined;
   const showEncodedStaticImg =
-    sourceView === 'encoded' && Boolean(encodedStaticSrc) && !eyedropperActive;
+    !comparing && sourceView === 'encoded' && Boolean(encodedStaticSrc) && !eyedropperActive;
 
   const meta = getAnimationMeta(settings.animation);
   const schedule = computeFrameSchedule(
@@ -265,15 +278,8 @@ export function CanvasViewport({
     if (isEncodedGifView && decodedGif && decodedGif.frames.length > 0) {
       return decodedGif.frames.map((f) => f.delayMs);
     }
-    if (
-      settings.animation === 'original' &&
-      prepared?.frames &&
-      prepared.frames.length > 1
-    ) {
-      return prepared.frameDelaysMs ?? prepared.frames.map(() => 50);
-    }
-    return null;
-  }, [isEncodedGifView, decodedGif, settings.animation, prepared]);
+    return original?.delaysMs ?? null;
+  }, [isEncodedGifView, decodedGif, original]);
 
   const totalFrames = activeDelaysMs ? activeDelaysMs.length : schedule.frameCount;
   const activeDurationMs = useMemo(() => {
@@ -325,7 +331,7 @@ export function CanvasViewport({
   const liveRenderPx = Math.max(stagePx, settings.supersample ? 512 : 128);
   const liveSource = rawPreparedForEyedropper ?? prepared;
   const liveSettings = eyedropperActive
-    ? { ...settings, animation: 'static' as const, bgRemoveMode: 'none' as const }
+    ? { ...settings, stamp: undefined, animation: 'static' as const, bgRemoveMode: 'none' as const }
     : settings;
   const vectorSize = liveSource && !isEncodedGifView && !showEncodedStaticImg
     ? vectorRasterSize(liveSource, liveSettings, liveRenderPx)
@@ -350,7 +356,15 @@ export function CanvasViewport({
     if (!liveSource || showEncodedStaticImg) return;
 
     let frameCanvas: CanvasImageSource;
-    if (isEncodedGifView && decodedGif && decodedGif.frames.length > 0) {
+    const rawIndex = comparing && original
+      ? (settings.originalStart ?? 0) + original.indices[findFrameIndexAtTimeMs(
+        original.delaysMs, progress * original.delaysMs.reduce((sum, delay) => sum + delay, 0),
+      )]
+      : settings.selectedGifFrameIndex;
+    const raw = comparing && media ? media.frames?.[rawIndex]?.canvas ?? media.canvas : null;
+    if (raw) {
+      frameCanvas = raw;
+    } else if (isEncodedGifView && decodedGif && decodedGif.frames.length > 0) {
       const fIdx = Math.min(currentFrameIdx, decodedGif.frames.length - 1);
       const frame = decodedGif.frames[fIdx];
       let scratch = scratchDecodedCanvasRef.current;
@@ -384,7 +398,7 @@ export function CanvasViewport({
         activeSource,
         { ...liveSettings, supersample: false },
         eyedropperActive ? 0 : progress,
-        { outputSize: liveRenderPx },
+        { outputSize: liveRenderPx, originalFrameIndex: original?.indices[currentFrameIdx] },
       );
     }
 
@@ -399,7 +413,13 @@ export function CanvasViewport({
       ctx.clearRect(0, 0, size, size);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(frameCanvas, 0, 0, size, size);
+      if (raw) {
+        const scale = size / Math.max(raw.width, raw.height);
+        const w = raw.width * scale, h = raw.height * scale;
+        ctx.drawImage(raw, (size - w) / 2, (size - h) / 2, w, h);
+      } else {
+        ctx.drawImage(frameCanvas, 0, 0, size, size);
+      }
     };
 
     if (split) {
@@ -409,6 +429,10 @@ export function CanvasViewport({
       paint(mainCanvasRef.current, stagePx);
     }
 
+    paint(mobileDark.current, 32);
+    paint(mobileLight.current, 32);
+    paint(mobileLargeDark.current, 128);
+    paint(mobileLargeLight.current, 128);
     paint(dark32Ref.current, 32);
     paint(dark22Ref.current, 22);
     paint(dark16Ref.current, 16);
@@ -416,7 +440,7 @@ export function CanvasViewport({
     paint(light22Ref.current, 22);
     paint(light16Ref.current, 16);
   }, [
-    liveSource,
+    liveSource, original, comparing, media, settings.selectedGifFrameIndex,
     detail,
     showEncodedStaticImg,
     liveSettings,
@@ -435,13 +459,12 @@ export function CanvasViewport({
     const handleDrop = (e: DragEvent<HTMLDivElement>) => {
       e.preventDefault();
       setIsDraggingFile(false);
-      const file = e.dataTransfer.files?.[0];
-      if (file) onFileSelected(file);
+      onFilesSelected(Array.from(e.dataTransfer.files));
     };
 
     return (
       <main
-        className="flex flex-1 flex-col items-center justify-center bg-[#0D0E10] p-6"
+        className="flex flex-1 flex-col items-center justify-center bg-canvas p-6"
         onDragOver={(e) => {
           e.preventDefault();
           setIsDraggingFile(true);
@@ -451,24 +474,24 @@ export function CanvasViewport({
       >
         <div className="w-full max-w-md space-y-4">
           <div
-            className={`border border-dashed p-8 text-center transition rounded-[2px] ${
+            className={`border border-dashed p-8 text-center transition rounded-xs ${
               isDraggingFile
-                ? 'border-[#3B82F6] bg-[#131C2E]'
-                : 'border-[#2E323B] bg-[#121417]'
+                ? 'border-primary-bright bg-primary-surface'
+                : 'border-edge bg-canvas'
             }`}
           >
-            <div className="mx-auto mb-4 flex h-10 w-10 items-center justify-center border border-[#2B2F38] bg-[#181B20] text-[#9CA3AF]">
+            <div className="mx-auto mb-4 flex h-10 w-10 items-center justify-center border border-edge bg-panel text-ink-muted">
               {loadingFile ? (
-                <div className="h-4 w-4 animate-spin border-2 border-[#3B82F6] border-t-transparent" />
+                <div className="h-4 w-4 animate-spin border-2 border-primary-bright border-t-transparent" />
               ) : (
                 <FolderOpen className="h-4 w-4" />
               )}
             </div>
 
-            <div className="text-sm font-semibold text-[#F3F4F6]">
+            <div className="text-sm font-semibold text-ink">
               画像・プロジェクトをドロップ または ⌘V で貼り付け
             </div>
-            <div className="mt-2 font-mono text-[10px] tracking-[0.06em] text-[#9CA3AF]">
+            <div className="mt-2 font-mono text-xs tracking-[0.06em] text-ink-muted">
               AI · PSD · PNG · JPG · HEIC · GIF · SVG · WEBP · PDF · .slackshark
             </div>
 
@@ -477,15 +500,20 @@ export function CanvasViewport({
                 type="button"
                 onClick={onPickNewFile}
                 disabled={loadingFile}
-                className="h-8 rounded-[2px] bg-[#2563EB] px-5 text-xs font-semibold text-white transition hover:bg-[#3B82F6] disabled:opacity-40"
+                className="h-8 rounded-xs bg-primary px-5 text-xs font-semibold text-white transition hover:bg-primary-bright disabled:opacity-40"
               >
                 ファイルを開く…
               </button>
+              <button type="button" disabled={loadingFile} onClick={onStartText}
+                className="h-9 rounded-sm border border-edge-strong bg-primary-surface px-5 text-xs font-semibold text-primary-ink hover:bg-primary-surface">
+                文字から作る
+              </button>
+              <p className="text-xs text-ink-muted">画像を複数選ぶと、一括変換やコマ結合ができます。</p>
 
-              <div className="flex w-full items-center gap-2 text-[10px] text-[#9CA3AF]">
-                <div className="h-px flex-1 bg-[#22252B]" />
+              <div className="flex w-full items-center gap-2 text-xs text-ink-muted">
+                <div className="h-px flex-1 bg-hover" />
                 <span>または</span>
-                <div className="h-px flex-1 bg-[#22252B]" />
+                <div className="h-px flex-1 bg-hover" />
               </div>
 
               <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
@@ -495,13 +523,13 @@ export function CanvasViewport({
                     type="button"
                     onClick={() => onLoadSample(preset.id)}
                     disabled={loadingFile}
-                    className="group flex items-center gap-2.5 rounded-[2px] border border-[#2D313A] bg-[#171A1F] p-2 text-left transition hover:border-[#3B82F6] hover:bg-[#1C2027] disabled:opacity-40"
+                    className="group flex items-center gap-2.5 rounded-xs border border-edge bg-panel p-2 text-left transition hover:border-primary-bright hover:bg-raised disabled:opacity-40"
                   >
                     <div
-                      className={`h-10 w-10 shrink-0 border border-[#26292E] ${
+                      className={`h-10 w-10 shrink-0 border border-line ${
                         preset.isTransparent
                           ? 'checker-dark flex items-center justify-center p-1'
-                          : 'overflow-hidden bg-[#0D0E10]'
+                          : 'overflow-hidden bg-canvas'
                       }`}
                     >
                       <img
@@ -513,10 +541,10 @@ export function CanvasViewport({
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-semibold text-[#F3F4F6] group-hover:text-white">
+                      <div className="truncate text-xs font-semibold text-ink group-hover:text-white">
                         {preset.title}
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-[10px] text-[#9CA3AF]">
+                      <div className="mt-0.5 truncate font-mono text-xs text-ink-muted">
                         {preset.subtitle}
                       </div>
                     </div>
@@ -535,17 +563,17 @@ export function CanvasViewport({
     Boolean(media.psdLayers?.length) &&
     media.psdLayers!.every((l) => !l.visible);
   const isOutputEmpty =
-    Boolean(prepared.bbox.isEmpty) ||
+    (prepared.bbox.isEmpty && !hasStamp(settings)) ||
     (settings.animation === 'static'
       ? pngResult !== null && !pngResult.hasVisibleContent
       : gifResult !== null && !gifResult.hasVisibleContent);
 
   const stageBgClass =
     previewTheme === 'light'
-      ? 'bg-[#FFFFFF]'
+      ? 'bg-white'
       : previewTheme === 'checker'
         ? 'checker-dark'
-        : 'bg-[#1A1D21]';
+        : 'bg-slack-dark';
 
   const clipCount =
     settings.animation === 'static'
@@ -649,191 +677,185 @@ export function CanvasViewport({
   };
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col bg-[#0D0E10]">
-      {/* Viewport Toolbar */}
+    <main id="studio-preview" className="flex min-w-0 flex-1 flex-col bg-canvas">
+      <MobilePreview key={media.fileName} textOnly={media.textOnly} dark={mobileDark} light={mobileLight} largeDark={mobileLargeDark} largeLight={mobileLargeLight} png={showEncodedStaticImg ? encodedStaticSrc : undefined} />
+      {/* One toolbar: history, crop, compare on the left; view-only options in a single menu */}
       <div
         data-tour="canvas-tools"
-        className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-[#26292E] bg-[#141619] px-2 py-1.5 text-[10.5px] xl:px-3"
+        className="flex min-h-9 shrink-0 flex-wrap items-center gap-1 border-b border-line bg-panel px-2 py-1 text-xs text-ink-soft xl:px-3"
       >
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => onToggleEyedropper(false)}
-            title="プレビューをクリックまたはTabで選択。矢印キーで1px、Shift＋矢印キーで10px移動。ドラッグで移動、⌘＋ホイールで拡大縮小"
-            className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] px-1.5 font-medium transition ${
-              !eyedropperActive
-                ? 'bg-[#23272F] text-white'
-                : 'text-[#9CA3AF] hover:text-white'
-            }`}
-          >
-            <Move className="h-3 w-3 shrink-0" />
-            配置
-          </button>
+        <button type="button" aria-label="元に戻す" title="元に戻す (⌘Z / Ctrl+Z)" disabled={!history?.canUndo}
+          onClick={history?.undo} className="grid size-7 place-items-center rounded-sm hover:bg-hover disabled:opacity-35">
+          <Undo2 className="size-4" />
+        </button>
+        <button type="button" aria-label="やり直す" title="やり直す (⌘⇧Z / Ctrl+Shift+Z)" disabled={!history?.canRedo}
+          onClick={history?.redo} className="grid size-7 place-items-center rounded-sm hover:bg-hover disabled:opacity-35">
+          <Redo2 className="size-4" />
+        </button>
+        <span className="mx-1 h-4 w-px bg-line" />
+        {media.textOnly ? (
+          <button type="button" className="h-7 px-2 text-primary-ink" onClick={() => {
+            const input = document.getElementById('stamp-text') as HTMLInputElement | null;
+            input?.focus();
+            input?.select();
+          }}>文字を編集</button>
+        ) : (
           <button
             type="button"
             onClick={onOpenCropEditor}
             data-editor-trigger="crop"
-            title="元画像の使いたい範囲だけを切り出します"
-            className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] px-1.5 font-medium text-[#9CA3AF] transition hover:bg-[#1E2128] hover:text-white"
+            aria-label="トリミング"
+            title="元画像の使いたい範囲だけを残します"
+            className="inline-flex h-7 items-center justify-center gap-1 whitespace-nowrap rounded-sm px-2 hover:bg-hover"
           >
-            <Crop className="h-3 w-3 shrink-0" />
-            トリミング
+            <Crop className="size-3.5 shrink-0" />
+            <span className="max-[22.5rem]:hidden">トリミング</span>
             {settings.cropRect && (
               <span
                 title={`トリミング適用中 (${settings.cropRect.width}×${settings.cropRect.height} px)`}
-                className="ml-0.5 h-1.5 w-1.5 rounded-[1px] bg-[#3B82F6]"
+                className="ml-0.5 h-1.5 w-1.5 rounded-xs bg-primary-bright"
               />
             )}
           </button>
+        )}
+        {!media.textOnly && <button type="button" title="加工前の画像に切り替えます。もう一度押すと戻ります" aria-label="元画像と比較" aria-pressed={comparing} disabled={eyedropperActive}
+          className="inline-flex h-7 items-center justify-center gap-1 whitespace-nowrap rounded-sm px-2 hover:bg-hover aria-pressed:bg-primary aria-pressed:text-white disabled:opacity-40"
+          onClick={() => setComparing(on => !on)}>
+          <ScanEye className="size-3.5" />
+          {comparing ? '元画像を表示中' : <span><span className="max-[26rem]:hidden">元画像と</span>比較</span>}
+        </button>}
+        {eyedropperActive && (
           <button
             type="button"
-            onClick={() => onToggleEyedropper(!eyedropperActive)}
-            title="背景色をクリックして、その単色背景を透明にします"
-            className={`inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] px-1.5 font-medium transition ${
-              eyedropperActive
-                ? 'bg-[#2563EB] text-white'
-                : 'text-[#9CA3AF] hover:bg-[#1E2128] hover:text-white'
-            }`}
+            onClick={() => onToggleEyedropper(false)}
+            className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-sm bg-primary px-2 font-medium text-white hover:bg-primary-bright"
           >
-            <Pipette className="h-3 w-3 shrink-0" />
-            <span className="2xl:hidden">スポイト</span>
-            <span className="hidden 2xl:inline">背景スポイト</span>
+            <X className="size-3.5 shrink-0" />
+            スポイトを終了
           </button>
+        )}
+
+        <div ref={viewMenuRef} className="relative ml-auto">
           <button
             type="button"
-            onClick={onOpenMaskBrush}
-            data-editor-trigger="mask"
-            title="切り抜きエディタ（自動選択・なげなわ・矩形・ブラシ）"
-            className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] px-1.5 font-medium text-[#9CA3AF] transition hover:bg-[#1E2128] hover:text-white"
+            aria-haspopup="true"
+            aria-expanded={viewMenuOpen}
+            title="背景、保存結果の確認、表示倍率"
+            onClick={() => setViewMenuOpen(open => !open)}
+            className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-sm px-2 hover:bg-hover aria-expanded:bg-hover"
           >
-            <Scissors className="h-3 w-3 shrink-0" />
-            <span className="2xl:hidden">切り抜き</span>
-            <span className="hidden 2xl:inline">切り抜き編集</span>
+            <Eye className="size-3.5 shrink-0" />
+            表示
+            <ChevronDown className="size-3 shrink-0 text-ink-muted" />
           </button>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <div className="flex rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
-            {(
-              [
-                {
-                  id: 'dark',
-                  label: 'Dark',
-                  title: 'Slackのダークモード背景 (#1A1D21) で確認',
-                },
-                {
-                  id: 'light',
-                  label: 'Light',
-                  title: 'Slackのライトモード背景 (#FFFFFF) で確認',
-                },
-                {
-                  id: 'split',
-                  label: 'Split',
-                  title: 'ダーク背景とライト背景を並べて同時確認',
-                },
-                {
-                  id: 'checker',
-                  label: 'Grid',
-                  title: '市松模様で透過状態を確認',
-                },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                title={t.title}
-                onClick={() => onChangeTheme(t.id)}
-                className={`h-5 whitespace-nowrap rounded-[2px] px-1.5 text-[10px] font-medium ${
-                  previewTheme === t.id
-                    ? 'bg-[#23272F] text-white'
-                    : 'text-[#9CA3AF] hover:text-white'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5">
-            <button
-              type="button"
-              onClick={() => onChangeSourceView('live')}
-              title="編集中のリアルタイム表示"
-              className={`h-5 whitespace-nowrap rounded-[2px] px-1.5 text-[10px] font-medium ${
-                sourceView === 'live'
-                  ? 'bg-[#23272F] text-white'
-                  : 'text-[#9CA3AF] hover:text-white'
-              }`}
+          {viewMenuOpen && (
+            <div
+              role="group"
+              aria-label="表示の設定"
+              className="absolute top-full right-0 z-30 mt-1 w-64 space-y-2 rounded-sm border border-edge bg-panel p-2.5 shadow-xl"
             >
-              Live
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeSourceView('encoded')}
-              title="実際に保存されるGIF/PNGの見た目を確認"
-              className={`h-5 whitespace-nowrap rounded-[2px] px-1.5 text-[10px] font-medium ${
-                sourceView === 'encoded'
-                  ? 'bg-[#2563EB] text-white'
-                  : 'text-[#9CA3AF] hover:text-white'
-              }`}
-            >
-              出力GIF
-            </button>
-          </div>
-        </div>
-
-        <div className="hidden items-center gap-0.5 rounded-[2px] border border-[#26292E] bg-[#0D0E10] p-0.5 sm:flex">
-          {([100, 200, 300] as const).map((z) => (
-            <button
-              key={z}
-              type="button"
-              onClick={() => setZoomPct(z)}
-              className={`h-5 whitespace-nowrap rounded-[2px] px-1.5 font-mono text-[10px] tabular-nums ${
-                zoomPct === z
-                  ? 'bg-[#23272F] text-white'
-                  : 'text-[#9CA3AF] hover:text-white'
-              }`}
-            >
-              {z}%
-            </button>
-          ))}
+              <div className="space-y-1">
+                <div className="text-xs text-ink-muted">背景</div>
+                <div className="flex rounded-xs border border-line bg-canvas p-0.5">
+                  {(
+                    [
+                      { id: 'dark', label: 'Dark', title: 'Slackのダークモード背景 (#1A1D21) で確認' },
+                      { id: 'light', label: 'Light', title: 'Slackのライトモード背景 (#FFFFFF) で確認' },
+                      { id: 'split', label: 'Split', title: 'ダーク背景とライト背景を並べて同時確認' },
+                      { id: 'checker', label: 'Grid', title: '市松模様で透過状態を確認' },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      title={t.title}
+                      aria-pressed={previewTheme === t.id}
+                      onClick={() => onChangeTheme(t.id)}
+                      className="h-6 flex-1 whitespace-nowrap rounded-xs px-2 text-xs font-medium text-ink-muted hover:text-white aria-pressed:bg-primary-surface aria-pressed:text-primary-ink"
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="text-xs text-ink-muted">見え方</div>
+                <div className="flex rounded-xs border border-line bg-canvas p-0.5">
+                  <button
+                    type="button"
+                    title="編集中のリアルタイム表示"
+                    aria-pressed={sourceView === 'live'}
+                    onClick={() => onChangeSourceView('live')}
+                    className="h-6 flex-1 whitespace-nowrap rounded-xs px-2 text-xs font-medium text-ink-muted hover:text-white aria-pressed:bg-primary-surface aria-pressed:text-primary-ink"
+                  >
+                    Live
+                  </button>
+                  <button
+                    type="button"
+                    title="実際に保存されるGIF/PNGの見た目を確認"
+                    aria-pressed={sourceView === 'encoded'}
+                    onClick={() => onChangeSourceView('encoded')}
+                    className="h-6 flex-1 whitespace-nowrap rounded-xs px-2 text-xs font-medium text-ink-muted hover:text-white aria-pressed:bg-primary-surface aria-pressed:text-primary-ink"
+                  >
+                    {settings.animation === 'static' ? '出力PNG' : '出力GIF'}
+                  </button>
+                </div>
+              </div>
+              <div className="hidden space-y-1 sm:block">
+                <div className="text-xs text-ink-muted">倍率</div>
+                <div className="flex rounded-xs border border-line bg-canvas p-0.5">
+                  {([100, 200, 300] as const).map((z) => (
+                    <button
+                      key={z}
+                      type="button"
+                      aria-pressed={zoomPct === z}
+                      onClick={() => setZoomPct(z)}
+                      className="h-6 flex-1 whitespace-nowrap rounded-xs px-2 text-xs font-medium font-mono tabular-nums text-ink-muted hover:text-white aria-pressed:bg-primary-surface aria-pressed:text-primary-ink"
+                    >
+                      {z}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Main Interactive Artboard Well */}
       <div
         ref={artboardWellRef}
-        className="relative flex flex-1 flex-col overflow-auto bg-[#0D0E10] p-4"
+        className="relative flex flex-1 flex-col overflow-auto bg-canvas p-4"
       >
         <div className="m-auto flex w-full flex-col items-center">
         {aiCutoutStatus.running && (
-          <div className="mb-3 flex w-full max-w-sm flex-col gap-1.5 border border-[#3B82F6] bg-[#131E33] px-3 py-2 text-[11px] text-[#BFDBFE]">
-            <div className="flex items-center justify-between font-mono text-[10px]">
+          <div className="mb-3 flex w-full max-w-sm flex-col gap-1.5 border border-primary-bright bg-primary-surface px-3 py-2 text-xs text-primary-ink">
+            <div className="flex items-center justify-between font-mono text-xs">
               <span>{aiCutoutStatus.label}</span>
               <span className="tabular-nums">{aiCutoutStatus.pct}%</span>
             </div>
-            <div className="h-1 w-full bg-[#1E293B]">
+            <div className="h-1 w-full bg-primary-surface">
               <div
-                className="h-full bg-[#3B82F6] transition-all duration-150"
+                className="h-full bg-primary-bright transition-all duration-150"
                 style={{ width: `${Math.max(5, aiCutoutStatus.pct)}%` }}
               />
             </div>
           </div>
         )}
 
-        {isOutputEmpty && !eyedropperActive && (
+        {isOutputEmpty && !eyedropperActive && !comparing && (
           <div
             role="alert"
-            className="mb-3 flex w-full max-w-lg flex-col gap-1 border border-[#92400E] bg-[#271B0C] px-3 py-2 text-[11px] text-[#FDE68A]"
+            className="mb-3 flex w-full max-w-lg flex-col gap-1 border border-warning-edge bg-warning-surface px-3 py-2 text-xs text-warning-ink"
           >
-            <div className="font-semibold text-[#FBBF24]">
+            <div className="font-semibold text-warning-ink">
               表示できるピクセルがありません（全透明のため保存できません）
             </div>
-            <div className="text-[10.5px] leading-relaxed text-[#FCD34D]">
-              {isAllPsdLayersHidden
+            <div className="text-xs leading-relaxed text-warning-ink">
+              {media.textOnly ? '「テキスト追加」で文字を入力すると保存できます。' : isAllPsdLayersHidden
                 ? 'すべてのPSDレイヤーが非表示になっています。右パネルの目のアイコンから表示したいレイヤーをオンにしてください。'
                 : prepared.bbox.isEmpty
-                  ? '元画像が透明のみ、または背景透過・切り抜きで被写体がすべて消えています。許容値・切り抜き強度を下げるか、「切り抜き編集」の残すブラシで復元してください。'
+                  ? '元画像が透明のみ、または背景を消す設定で被写体がすべて消えています。許容値や消す強さを下げるか、「背景を手で消す」の残すブラシで復元してください。'
                   : '128px縮小やGIF透過閾値によって描画が消えました。対象範囲をトリミング拡大するか、透過閾値を下げて（またはスケール／フチドリを増やして）ください。'}
             </div>
           </div>
@@ -864,7 +886,7 @@ export function CanvasViewport({
           }
 
           return (
-            <div className="mb-3 flex flex-wrap items-center justify-center gap-2 border border-[#2D313A] bg-[#141619] px-3 py-1.5 text-[11px] text-[#D1D5DB]">
+            <div className="mb-3 flex flex-wrap items-center justify-center gap-2 border border-edge bg-panel px-3 py-1.5 text-xs text-ink-soft">
               <span>
                 {needsBgCutoutHint
                   ? '写真・不透明背景を検出'
@@ -875,17 +897,17 @@ export function CanvasViewport({
                   <button
                     type="button"
                     onClick={onRunAutoCutout}
-                    className="inline-flex h-6 items-center gap-1 rounded-[2px] bg-[#2563EB] px-2.5 text-[11px] font-semibold text-white hover:bg-[#3B82F6]"
+                    className="inline-flex h-6 items-center gap-1 rounded-xs bg-primary px-2.5 text-xs font-semibold text-white hover:bg-primary-bright"
                   >
                     <Scissors className="h-3 w-3" />
-                    AIで背景を自動切り抜き
+                    AIで背景を消す
                   </button>
                   <button
                     type="button"
                     onClick={onOpenMaskBrush}
-                    className="inline-flex h-6 items-center rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[10px] font-medium text-[#D1D5DB] hover:bg-[#23272E]"
+                    className="inline-flex h-6 items-center rounded-xs border border-edge bg-raised px-2 text-xs font-medium text-ink-soft hover:bg-hover"
                   >
-                    手動で切り抜く
+                    背景を手で消す
                   </button>
                 </>
               )}
@@ -893,7 +915,7 @@ export function CanvasViewport({
                 <button
                   type="button"
                   onClick={onOpenCropEditor}
-                  className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#2D313A] bg-[#1C1F24] px-2 text-[10px] font-medium text-[#D1D5DB] hover:bg-[#23272E]"
+                  className="inline-flex h-6 items-center gap-1 rounded-xs border border-edge bg-raised px-2 text-xs font-medium text-ink-soft hover:bg-hover"
                 >
                   <Crop className="h-3 w-3" />
                   トリミング
@@ -903,7 +925,7 @@ export function CanvasViewport({
                 type="button"
                 onClick={() => setDismissedHintMedia(media)}
                 aria-label="ヒントを閉じる"
-                className="inline-flex h-5 w-5 items-center justify-center rounded-[2px] text-[#9CA3AF] hover:bg-[#1E2128] hover:text-[#D1D5DB]"
+                className="inline-flex h-5 w-5 items-center justify-center rounded-xs text-ink-muted hover:bg-raised hover:text-ink-soft"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -912,7 +934,7 @@ export function CanvasViewport({
         })()}
 
         {eyedropperActive && (
-          <div className="mb-3 border border-[#3B82F6] bg-[#131E33] px-3 py-1 text-[11px] font-medium text-[#BFDBFE]">
+          <div className="mb-3 border border-primary-bright bg-primary-surface px-3 py-1 text-xs font-medium text-primary-ink">
             透過したい背景部分をキャンバス上でクリックしてください（元画像表示中）
           </div>
         )}
@@ -921,7 +943,7 @@ export function CanvasViewport({
           <div className="flex flex-wrap items-center justify-center gap-4 sm:flex-nowrap">
             <div className="flex flex-col items-center gap-1.5">
               <div
-                className="position-preview relative border border-[#2D313A] bg-[#1A1D21]"
+                className="position-preview relative border border-edge bg-slack-dark"
                 style={{ width: splitDisplayPx, height: splitDisplayPx }}
                 {...positionControls('ダーク背景のプレビュー')}
               >
@@ -939,14 +961,14 @@ export function CanvasViewport({
                   />
                 )}
               </div>
-              <span className="font-mono text-[10px] text-[#9CA3AF]">
+              <span className="font-mono text-xs text-ink-muted">
                 SLACK DARK #1A1D21
               </span>
             </div>
 
             <div className="flex flex-col items-center gap-1.5">
               <div
-                className="position-preview relative border border-[#374151] bg-[#FFFFFF]"
+                className="position-preview relative border border-edge-strong bg-white"
                 style={{ width: splitDisplayPx, height: splitDisplayPx }}
                 {...positionControls('ライト背景のプレビュー')}
               >
@@ -964,14 +986,14 @@ export function CanvasViewport({
                   />
                 )}
               </div>
-              <span className="font-mono text-[10px] text-[#9CA3AF]">
+              <span className="font-mono text-xs text-ink-muted">
                 SLACK LIGHT #FFFFFF
               </span>
             </div>
           </div>
         ) : (
           <div
-            className={`relative select-none border border-[#2E323C] ${stageBgClass} ${
+            className={`relative select-none border border-edge ${stageBgClass} ${
               eyedropperActive
                 ? 'cursor-crosshair'
                 : isDraggingOffset
@@ -983,10 +1005,10 @@ export function CanvasViewport({
           >
             {/* Technical center guides while dragging */}
             {isDraggingOffset && settings.offsetX === 0 && (
-              <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px bg-[#3B82F6]/80" />
+              <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px bg-primary-bright/80" />
             )}
             {isDraggingOffset && settings.offsetY === 0 && (
-              <div className="pointer-events-none absolute right-0 left-0 top-1/2 h-px bg-[#3B82F6]/80" />
+              <div className="pointer-events-none absolute right-0 left-0 top-1/2 h-px bg-primary-bright/80" />
             )}
 
             {showEncodedStaticImg && encodedStaticSrc ? (
@@ -1007,10 +1029,9 @@ export function CanvasViewport({
         )}
 
         {/* Canvas HUD */}
-        <div className="mt-3 flex w-full max-w-xl flex-col items-center justify-between gap-x-2 gap-y-1 font-mono text-[10px] text-[#9CA3AF] sm:flex-row sm:flex-wrap">
+        <div className="mt-3 flex w-full max-w-xl flex-col items-center justify-between gap-x-2 gap-y-1 font-mono text-xs text-ink-muted sm:flex-row sm:flex-wrap">
           <span className="tabular-nums">
-            128×128 PX · SCALE {Math.round(settings.scale * 100)}% · X:{settings.offsetX}{' '}
-            Y:{settings.offsetY}
+            128×128px · 大きさ {Math.round(settings.scale * 100)}% · 位置 X {settings.offsetX} / Y {settings.offsetY}
           </span>
           <span className="hidden sm:inline">
             {eyedropperActive
@@ -1025,11 +1046,11 @@ export function CanvasViewport({
       </div>
 
       {/* Dual-Theme Actual Slack Size Verification Strip */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#26292E] bg-[#111316] px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-canvas px-3 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           {/* Slack Dark Swatches */}
-          <div className="flex items-center gap-2 border border-[#26292E] bg-[#1A1D21] px-2.5 py-1.5">
-            <span className="font-mono text-[10px] font-semibold tracking-wider text-[#9CA3AF] uppercase">
+          <div className="flex items-center gap-2 border border-line bg-slack-dark px-2.5 py-1.5">
+            <span className="font-mono text-xs font-semibold tracking-wider text-ink-muted uppercase">
               Dark
             </span>
             <canvas
@@ -1060,7 +1081,7 @@ export function CanvasViewport({
                 draggable={false}
               />
             )}
-            <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#1D9BD1]/40 bg-[#1164A3]/25 px-1.5 py-0.5 text-[11px] font-medium text-[#E5E7EB]">
+            <span className="inline-flex items-center gap-1 rounded-xs border border-slack-reaction/40 bg-slack-reaction-fill/25 px-1.5 py-0.5 text-xs font-medium text-ink">
               <canvas
                 ref={dark16Ref}
                 className={showEncodedStaticImg ? 'hidden' : 'h-4 w-4'}
@@ -1077,8 +1098,8 @@ export function CanvasViewport({
           </div>
 
           {/* Slack Light Swatches */}
-          <div className="flex items-center gap-2 border border-[#D1D5DB] bg-[#FFFFFF] px-2.5 py-1.5">
-            <span className="font-mono text-[10px] font-semibold tracking-wider text-[#4B5563] uppercase">
+          <div className="flex items-center gap-2 border border-ink-soft bg-white px-2.5 py-1.5">
+            <span className="font-mono text-xs font-semibold tracking-wider text-edge-strong uppercase">
               Light
             </span>
             <canvas
@@ -1109,7 +1130,7 @@ export function CanvasViewport({
                 draggable={false}
               />
             )}
-            <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#CBD5E1] bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-medium text-[#0F172A]">
+            <span className="inline-flex items-center gap-1 rounded-xs border border-slack-light-edge bg-slack-light-fill px-1.5 py-0.5 text-xs font-medium text-primary-surface">
               <canvas
                 ref={light16Ref}
                 className={showEncodedStaticImg ? 'hidden' : 'h-4 w-4'}
@@ -1126,27 +1147,27 @@ export function CanvasViewport({
           </div>
         </div>
 
-        <div className="hidden items-center gap-2 font-mono text-[10px] text-[#9CA3AF] xl:flex">
-          <span className="text-[#9CA3AF]">:{settings.emojiName}:</span>
+        <div className="hidden items-center gap-2 font-mono text-xs text-ink-muted xl:flex">
+          <span className="text-ink-muted">:{settings.emojiName}:</span>
           <span>·</span>
           <span>
             {isEncodedGifView || showEncodedStaticImg
-              ? 'ENCODED OUTPUT'
-              : 'REALTIME CANVAS'}
+              ? '保存結果を表示中'
+              : '編集中の表示'}
           </span>
         </div>
       </div>
 
       {/* Transport & Timeline Bar */}
-      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-[#26292E] bg-[#141619] px-3 py-1.5 sm:h-9 sm:flex-nowrap sm:py-0">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-line bg-panel px-3 py-1.5 sm:flex-nowrap lg:h-9 lg:py-0">
         {meta.isAnimated ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:basis-full max-sm:flex-wrap">
             <div className="flex items-center gap-0.5">
               <button
                 type="button"
                 onClick={() => stepFrame(-1)}
-                title="1フレーム戻る"
-                className="flex h-6 w-6 items-center justify-center rounded-[2px] border border-[#2B2F38] bg-[#1C1F24] text-[#D1D5DB] hover:bg-[#23272E]"
+                title="1コマ戻る"
+                className="flex h-6 w-6 items-center justify-center rounded-xs border border-edge bg-raised text-ink-soft hover:bg-hover"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
@@ -1154,7 +1175,7 @@ export function CanvasViewport({
                 type="button"
                 onClick={() => setIsPlaying((p) => !p)}
                 title={isPlaying ? '一時停止' : '再生'}
-                className="flex h-6 w-7 items-center justify-center rounded-[2px] border border-[#2B2F38] bg-[#1C1F24] text-[#F3F4F6] hover:bg-[#23272E]"
+                className="flex h-6 w-7 items-center justify-center rounded-xs border border-edge bg-raised text-ink hover:bg-hover"
               >
                 {isPlaying ? (
                   <Pause className="h-3 w-3" />
@@ -1165,8 +1186,8 @@ export function CanvasViewport({
               <button
                 type="button"
                 onClick={() => stepFrame(1)}
-                title="1フレーム進む"
-                className="flex h-6 w-6 items-center justify-center rounded-[2px] border border-[#2B2F38] bg-[#1C1F24] text-[#D1D5DB] hover:bg-[#23272E]"
+                title="1コマ進む"
+                className="flex h-6 w-6 items-center justify-center rounded-xs border border-edge bg-raised text-ink-soft hover:bg-hover"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
@@ -1186,35 +1207,35 @@ export function CanvasViewport({
               className="studio-slider min-w-[60px] flex-1"
             />
 
-            <span className="shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums text-[#9CA3AF]">
-              F{String(currentFrameIdx + 1).padStart(2, '0')}/
-              {String(totalFrames).padStart(2, '0')} · {fps}fps ·{' '}
-              {(activeDurationMs / 1000).toFixed(2)}s
+            <span className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-ink-muted">
+              {String(currentFrameIdx + 1).padStart(2, '0')}/
+              {String(totalFrames).padStart(2, '0')}コマ<span className="lg:max-xl:hidden"> · 毎秒{fps}コマ</span> ·{' '}
+              {(activeDurationMs / 1000).toFixed(2)}秒
             </span>
           </div>
         ) : (
-          <span className="font-mono text-[10px] text-[#9CA3AF]">
-            STATIC PNG · 8-BIT ALPHA
+          <span className="font-mono text-xs text-ink-muted">
+            静止画PNG · 透過対応
           </span>
         )}
 
-        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-[10px] tabular-nums">
+        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-xs tabular-nums">
           <span
-            className={`h-1.5 w-1.5 rounded-[1px] ${
+            className={`h-1.5 w-1.5 rounded-xs ${
               isOutputEmpty
-                ? 'bg-[#EF4444]'
+                ? 'bg-danger'
                 : clipCount === 0
-                  ? 'bg-[#10B981]'
-                  : 'bg-[#F59E0B]'
+                  ? 'bg-success'
+                  : 'bg-warning-ink'
             }`}
           />
           <span
             className={
               isOutputEmpty
-                ? 'text-[#FCA5A5]'
+                ? 'text-danger-ink'
                 : clipCount === 0
-                  ? 'text-[#9CA3AF]'
-                  : 'text-[#FCD34D]'
+                  ? 'text-ink-muted'
+                  : 'text-warning-ink'
             }
           >
             {isOutputEmpty

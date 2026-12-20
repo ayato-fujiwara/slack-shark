@@ -1,11 +1,12 @@
 import type { EditorSettings } from '../../types/emoji';
 import { resolveRenderSource, vectorRasterSize, type RenderSource } from '../animations/renderer';
+import { getStampCanvas } from '../animations/stamp';
 import type { PreparedSource, VectorRasterSize } from '../processing/preprocess';
 import { encodeAnimatedGif, exportAnimatedGif, withGifUrl } from './gifEncoder';
 import { outputProblem } from './outputCheck';
 
 export type BatchRequest = {
-  source: Pick<RenderSource, 'bbox' | 'mec' | 'rasterScale'> & { canvas: ImageBitmap };
+  source: Pick<RenderSource, 'bbox' | 'mec' | 'rasterScale' | 'stampBitmap'> & { canvas: ImageBitmap };
   jobs: EditorSettings[];
 };
 export type BatchReply = ReturnType<typeof encodeAnimatedGif>;
@@ -68,17 +69,23 @@ async function encodeJobs(
 
   // Send one still per batch. Original animations require their full frame stack.
   if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' &&
-      typeof createImageBitmap !== 'undefined' && jobs.every(j => j.animation !== 'original')) {
+      typeof createImageBitmap !== 'undefined' &&
+      jobs.every(j => j.animation !== 'original' && j.stamp === jobs[0].stamp)) {
     let worker: Worker | undefined;
     let canvas: ImageBitmap | undefined;
+    let stampBitmap: ImageBitmap | undefined;
     let onAbort: (() => void) | undefined;
     try {
       canvas = await createImageBitmap(source.canvas);
       signal.throwIfAborted();
+      // Draw once with the browser's Japanese fonts, even on a worker without them.
+      const stamp = getStampCanvas(jobs[0].stamp);
+      if (stamp) stampBitmap = await createImageBitmap(stamp);
+      signal.throwIfAborted();
       const thread = new Worker(new URL('./gifBatch.worker.ts', import.meta.url), { type: 'module' });
       worker = thread;
       const request: BatchRequest = {
-        source: { canvas, bbox: source.bbox, mec: source.mec, rasterScale: source.rasterScale }, jobs,
+        source: { canvas, stampBitmap, bbox: source.bbox, mec: source.mec, rasterScale: source.rasterScale }, jobs,
       };
       await new Promise<void>((resolve, reject) => {
         onAbort = () => reject(signal.reason);
@@ -92,7 +99,9 @@ async function encodeJobs(
             reject(err);
           }
         };
-        thread.postMessage(request, [request.source.canvas]);
+        const transfers = [request.source.canvas];
+        if (stampBitmap) transfers.push(stampBitmap);
+        thread.postMessage(request, transfers);
       });
       return entries;
     } catch (err) {
@@ -104,6 +113,7 @@ async function encodeJobs(
       if (onAbort) signal.removeEventListener('abort', onAbort);
       worker?.terminate();
       canvas?.close();
+      stampBitmap?.close();
     }
   }
 

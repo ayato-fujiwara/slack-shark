@@ -3,7 +3,7 @@ import { loadAiOrPdf } from './aiPdfLoader';
 import { loadRasterOrSvg } from './rasterLoader';
 
 function getSampleUrl(fileName: string): string {
-  const base = import.meta.env.BASE_URL || '/';
+  const base = import.meta.env?.BASE_URL || '/';
   const prefix = base.endsWith('/') ? base : `${base}/`;
   return `${prefix}samples/${fileName}`;
 }
@@ -32,7 +32,7 @@ export const SAMPLE_PRESETS: readonly SamplePresetMeta[] = [
   {
     id: 'shark-photo',
     title: '写真 (.jpg)',
-    subtitle: 'トリミング・切り抜き',
+    subtitle: '背景つきの写真',
     thumbUrl: getSampleUrl('shark-photo-thumb.jpg'),
     isTransparent: false,
   },

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { AnimationId, EditorSettings } from '../../types/emoji';
-import { ANIMATION_PRESETS } from '../animations/registry';
+import { ORIGINAL_EFFECTS, type AnimationId, type EditorSettings } from '../../types/emoji';
+import { ANIMATION_PRESETS, SPEED_PRESETS } from '../animations/registry';
 import { loadMediaFile } from '../loaders';
 import { PSD_MAX_DIMENSION } from '../loaders/psdLoader';
 import { MAX_OFFSET_PX } from '../previewPosition';
@@ -14,10 +14,30 @@ const invalid = () => new Error('プロジェクトが破損しているか、Sl
 const integer = (min: number, max: number) => z.number().int().min(min).max(max);
 const color = z.string().regex(/^#[a-f0-9]{6}$/i);
 const dimension = integer(1, PSD_MAX_DIMENSION);
+const duration = z.number().min(0.2).max(4);
+const animation = z.custom<AnimationId>(v => ANIMATION_PRESETS.some(p => p.id === v));
+const speedIds = z.array(z.string().refine(id => SPEED_PRESETS.some(p => p.id === id)))
+  .max(SPEED_PRESETS.length).refine(ids => new Set(ids).size === ids.length);
 
 const settingsSchema: z.ZodType<EditorSettings> = z.object({
-  animation: z.custom<AnimationId>(v => ANIMATION_PRESETS.some(p => p.id === v)),
-  durationSec: z.number().min(0.2).max(4),
+  animation,
+  durationSec: duration,
+  originalSpeed: z.number().min(0.5).max(2).optional(),
+  originalStart: z.number().int().nonnegative().optional(),
+  originalEnd: z.number().int().nonnegative().optional(),
+  originalEffects: z.array(z.enum(ORIGINAL_EFFECTS)).max(ORIGINAL_EFFECTS.length)
+    .refine(effects => new Set(effects).size === effects.length).optional(),
+  stamp: z.object({
+    text: z.string().max(64).regex(/^[^\r\n]*$/),
+    position: z.enum(['top', 'center', 'bottom']),
+    color,
+    outline: z.enum(['black', 'white']),
+    size: integer(20, 100),
+    font: z.enum(['gothic', 'rounded', 'pop']).optional(),
+    gradientColor: color.optional(),
+    doubleOutline: z.boolean().optional(),
+    singleLine: z.boolean().optional(),
+  }).optional(),
   direction: z.enum(['ccw', 'cw']),
   intensity: integer(20, 180),
   easing: z.enum(['linear', 'ease-in-out']),
@@ -63,6 +83,7 @@ const settingsSchema: z.ZodType<EditorSettings> = z.object({
 
 const headerSchema: z.ZodType<ProjectHeader> = z.object({
   version: z.literal(1),
+  textOnly: z.boolean().optional(),
   fileName: z.string().min(1).max(1024),
   baseName: z.string().regex(/^[a-z0-9_-]{1,40}$/),
   type: z.string().max(256),
@@ -75,6 +96,18 @@ const headerSchema: z.ZodType<ProjectHeader> = z.object({
   settings: settingsSchema,
   isCustomEmojiName: z.boolean(),
   hasCustomDuration: z.boolean(),
+  speedIds: speedIds.optional(),
+  originalSpeedIds: speedIds.optional(),
+  compareOriginal: z.boolean().optional(),
+  pack: z.object({
+    prefix: z.string().max(64),
+    items: z.array(z.object({
+      animation: animation.refine(id => id !== 'original'),
+      durationSec: duration,
+      name: z.string().max(64),
+    })).max(ANIMATION_PRESETS.length - 1)
+      .refine(items => new Set(items.map(i => i.animation)).size === items.length),
+  }).optional(),
   activeTab: z.enum(['editor', 'speed-compare']),
   previewTheme: z.enum(['light', 'dark', 'split', 'checker']),
   sourceView: z.enum(['live', 'encoded']),
@@ -173,6 +206,8 @@ export async function restoreProject(project: Project): Promise<RestoredProject>
   try {
     if (page >= (loaded.pageCount ?? 1) || layers.length !== (loaded.psdLayers?.length ?? 0) ||
         settings.selectedGifFrameIndex >= (loaded.frames?.length ?? 1) ||
+        (settings.originalEnd ?? 0) >= (loaded.frames?.length ?? 1) ||
+        (settings.originalStart ?? 0) > (settings.originalEnd ?? (loaded.frames?.length ?? 1) - 1) ||
         (settings.animation === 'original' && (loaded.frames?.length ?? 0) < 2)) throw invalid();
     if (page > 0) {
       if (!loaded.renderPage) throw invalid();
@@ -187,7 +222,7 @@ export async function restoreProject(project: Project): Promise<RestoredProject>
     const n = width * height;
     return {
       header,
-      media: { ...loaded, baseName: header.baseName, sourceFile },
+      media: { ...loaded, textOnly: header.textOnly, baseName: header.baseName, sourceFile },
       master: planes ? {
         width, height,
         manualKeep: planes.subarray(0, n),
