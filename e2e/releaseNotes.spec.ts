@@ -21,6 +21,7 @@ test('編集中に日本語版と各版の原文リンクを確認し、範囲�
   await expect(select).toHaveValue(tag);
   await expect(original).toHaveAttribute('target', '_blank');
   for (const [version, text] of [
+    ['v0.5.0', '保存の入口を1か所にまとめました'],
     ['v0.4.1', '四隅が見切れない'],
     ['v0.4.0', '全24種類のアニメーション'],
     ['v0.3.0', '2本指で拡大・縮小'],

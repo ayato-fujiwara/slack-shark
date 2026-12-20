@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.5.0](https://github.com/ayato-fujiwara/slack-shark/compare/v0.4.1...v0.5.0) (2026-12-20)
+
+[日本語で読む](https://github.com/ayato-fujiwara/slack-shark/blob/v0.5.0/CHANGELOG.ja.md#v050)
+
+### Features
+
+* Save from one place: a primary save button and an "ほかの保存" menu for PNG, copy to clipboard, emoji packs, the starter set, linked tiles, and per-speed export.
+* Find settings faster: the right panel shows the basics and keeps position, angle, flip, colour and GIF options folded; view options sit in one "表示" menu.
+* Make emoji from text alone or add text to an image, with bundled pop and rounded Japanese fonts that load on demand.
+* Export emoji packs with per-item names and durations, linked tiles for large emoji, several images at once, and original GIFs at a different speed or frame range.
+* Undo and redo edits, compare with the original image by clicking a toggle, and confirm destructive actions in an in-app dialog that names what will happen.
+* Edit on phones with motions in one swipeable row, 44px touch targets, live previews while a panel is open, speed controls under "モーション", and the save menu reachable from the folded header.
+* Keep working offline after the first visit.
+* Read the interface more easily: text is 12px or larger with 14px section headings, selected options share one colour, and wording is unified (トリミング, 背景を消す, コマ, 保存).
+
+### Bug Fixes
+
+* Animate motion thumbnails only when selected or hovered, and respect the reduced-motion setting.
+* Explain, while typing, when Japanese, spaces or symbols are dropped from an emoji name.
+* Keep long automatic names, the mask editor guidance and the sample description from being cut off, and match the header tab order to the wide layout.
+
 ## [0.4.1](https://github.com/ayato-fujiwara/slack-shark/compare/v0.4.0...v0.4.1) (2026-12-14)
 
 [日本語で読む](https://github.com/ayato-fujiwara/slack-shark/blob/v0.4.1/CHANGELOG.ja.md#v041)
