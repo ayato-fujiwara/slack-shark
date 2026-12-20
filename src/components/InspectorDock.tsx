@@ -595,9 +595,9 @@ export function InspectorDock({
         </div>
 
         {settings.outlineMode === 'none' && suggestedOutline && (
-          <div className="rounded-sm border border-edge-strong bg-primary-surface p-2 leading-relaxed text-primary-ink">
+          <div className="rounded-sm border border-edge-strong bg-primary-surface px-2 pt-1.5 pb-2 leading-normal text-primary-ink">
             {suggestedOutline === 'white' ? 'ダーク' : 'ライト'}背景では輪郭が見えにくいかもしれません。
-            <button type="button" className="block min-h-7 font-semibold text-primary-ink hover:underline"
+            <button type="button" className="mt-1 flex h-7 w-full items-center justify-center rounded-xs border border-primary-bright bg-panel px-3 text-xs font-semibold text-primary-ink transition hover:bg-primary hover:text-white"
               onClick={() => onUpdateSettings({ outlineMode: suggestedOutline, outlineWidth: Math.max(2, settings.outlineWidth) })}>
               {suggestedOutline === 'white' ? '白' : '黒'}フチを付ける
             </button>
