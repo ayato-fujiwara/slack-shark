@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/ayato-fujiwara/slack-shark/compare/v0.5.0...v0.5.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* show the outline suggestion as a button so it reads as clickable ([8bcadb1](https://github.com/ayato-fujiwara/slack-shark/commit/8bcadb1bc0a05398a516ef7192599e77baa9616e))
+
 ## [0.5.0](https://github.com/ayato-fujiwara/slack-shark/compare/v0.4.1...v0.5.0) (2026-12-20)
 
 [日本語で読む](https://github.com/ayato-fujiwara/slack-shark/blob/v0.5.0/CHANGELOG.ja.md#v050)
