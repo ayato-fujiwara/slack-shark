@@ -73,7 +73,8 @@ export function MotionPresetDock({
 
   const stampFontEpoch = useStampFontEpoch();
   const reducedMotion = usePrefersReducedMotion();
-  const hoverRef = useRef<AnimationId | null>(null);
+  // One clock for the life of the list, so choosing a motion does not restart the others.
+  const [start] = useState(() => performance.now());
   const baseSprite = useMemo(() => prepareThumbnailSprite(prepared, 112), [prepared]);
   const sprite = hiResDetail?.base === prepared ? hiResDetail.sprite : baseSprite;
 
@@ -95,10 +96,26 @@ export function MotionPresetDock({
     return base.filter((p) => p.category === categoryFilter);
   }, [categoryFilter, hasOriginalGif]);
 
+  // Tiles scrolled out of view rest. A phone shows only a few of the row at a time.
+  const onScreenRef = useRef(new Set<Element>());
+  useEffect(() => {
+    const onScreen = onScreenRef.current;
+    const observer = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) onScreen.add(target);
+        else onScreen.delete(target);
+      }
+    });
+    for (const canvas of canvasMapRef.current.values()) observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      onScreen.clear();
+    };
+  }, [visiblePresets]);
+
   // Single shared rAF loop driving all visible live visual preset tiles
   useEffect(() => {
     let rafId = 0;
-    const start = performance.now();
     let lastPaint = -Infinity;
     const tileSettings = {
       ...settings,
@@ -108,18 +125,20 @@ export function MotionPresetDock({
     };
     const originalCtx = canvasMapRef.current.get('original')?.getContext('2d');
     let lastFrame: ThumbnailSprite | undefined;
-    // Only the chosen motion and the one under the pointer play. The rest hold a still frame.
-    const stills = new Set<AnimationId>();
-    const plays = (id: AnimationId) => id === settings.animation || (!reducedMotion && hoverRef.current === id);
+    // Every motion plays so the list can be compared at a glance, without hovering.
+    // When the OS asks for less motion, only the chosen one plays and the rest hold a still frame.
+    const plays = (id: AnimationId) => !reducedMotion || id === settings.animation;
+    const onScreen = onScreenRef.current;
 
     const renderAll = (now: number) => {
+      const firstPaint = lastPaint === -Infinity;
       // A GIF frame may last only 20ms. Check each rAF, but paint only changes.
-      if (originalAt && originalCtx && !(stills.has('original') && !plays('original'))) {
-        const playing = plays('original');
-        if (playing) stills.delete('original'); else stills.add('original');
-        const frame = originalAt(playing ? now - start : 0);
+      if (originalAt && originalCtx
+        && (firstPaint || (plays('original') && onScreen.has(originalCtx.canvas)))) {
+        const elapsed = plays('original') ? now - start : 0;
+        const frame = originalAt(elapsed);
         if (frame !== lastFrame || (settings.originalEffects?.length && now - lastPaint >= 33)) {
-          const progress = (now - start) / originalAt.durationMs;
+          const progress = elapsed / originalAt.durationMs;
           drawMotionTileFrame(originalCtx, TILE_SIZE, frame, 'original', progress, tileSettings);
           lastFrame = frame;
         }
@@ -128,8 +147,10 @@ export function MotionPresetDock({
         lastPaint = now;
         for (const preset of visiblePresets) {
           if (preset.id === 'original') continue;
+          const playing = plays(preset.id);
           const canvas = canvasMapRef.current.get(preset.id);
           if (!canvas) continue;
+          if (!firstPaint && !(playing && onScreen.has(canvas))) continue;
           const ctx = canvas.getContext('2d');
           if (!ctx) continue;
 
@@ -138,9 +159,6 @@ export function MotionPresetDock({
               ? settings.durationSec
               : preset.defaultDurationSec;
           const durMs = Math.max(180, durSec * 1000);
-          const playing = plays(preset.id);
-          if (!playing && stills.has(preset.id)) continue;
-          if (playing) stills.delete(preset.id); else stills.add(preset.id);
           const progress = !playing ? posterProgress(preset.id, preset.isAnimated)
             : preset.isAnimated ? ((now - start) % durMs) / durMs : 0;
 
@@ -151,9 +169,9 @@ export function MotionPresetDock({
     };
 
     // Draw initial frame immediately before rAF ticks
-    renderAll(start);
+    renderAll(performance.now());
     return () => cancelAnimationFrame(rafId);
-  }, [sprite, originalAt, visiblePresets, settings, hasCustomDuration, stampFontEpoch, reducedMotion]);
+  }, [sprite, originalAt, visiblePresets, settings, hasCustomDuration, stampFontEpoch, reducedMotion, start]);
 
   // Keep the chosen motion in view inside the phone's swipeable row, without moving the page.
   const tileRowRef = useRef<HTMLDivElement>(null);
@@ -232,10 +250,6 @@ export function MotionPresetDock({
               type="button"
               aria-pressed={active}
               onClick={() => onSelectAnimation(preset.id)}
-              onPointerEnter={e => { if (e.pointerType === 'mouse') hoverRef.current = preset.id; }}
-              onPointerLeave={() => { if (hoverRef.current === preset.id) hoverRef.current = null; }}
-              onFocus={e => { if (e.currentTarget.matches(':focus-visible')) hoverRef.current = preset.id; }}
-              onBlur={() => { if (hoverRef.current === preset.id) hoverRef.current = null; }}
               title={preset.id === 'original' && !active
                 ? '元の色と透明度で再生。選択すると編集結果を表示'
                 : preset.shortDesc}

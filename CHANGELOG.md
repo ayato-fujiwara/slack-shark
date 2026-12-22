@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.1](https://github.com/ayato-fujiwara/slack-shark/compare/v0.5.0...v0.5.1) (2026-12-22)
+
+[日本語で読む](https://github.com/ayato-fujiwara/slack-shark/blob/v0.5.1/CHANGELOG.ja.md#v051)
+
+### Bug Fixes
+
+* Play every motion sample in the list without hovering, so you can compare them at a glance on desktop and phones. When the system asks for reduced motion, only the selected one plays.
+* Show the outline suggestion as a button so it reads as clickable. ([8bcadb1](https://github.com/ayato-fujiwara/slack-shark/commit/8bcadb1bc0a05398a516ef7192599e77baa9616e))
+
 ## [0.5.0](https://github.com/ayato-fujiwara/slack-shark/compare/v0.4.1...v0.5.0) (2026-12-20)
 
 [日本語で読む](https://github.com/ayato-fujiwara/slack-shark/blob/v0.5.0/CHANGELOG.ja.md#v050)
