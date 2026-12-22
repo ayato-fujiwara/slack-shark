@@ -57,3 +57,25 @@ for (const touch of [false, true]) {
     });
   });
 }
+
+test('マウスを乗せたままクリックすると、サメがもう一度動く', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'スキップして始める' }).click();
+  const logo = page.getByRole('img', { name: 'Slack Shark', exact: true });
+  const animation = page.locator('header canvas');
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 10_000);
+
+  await logo.hover();
+  await expect(animation).toBeVisible();
+  await page.clock.fastForward(10_000);
+  await expect(animation).toBeHidden();
+
+  for (let i = 0; i < 2; i++) {
+    await logo.click();
+    await expect(animation).toBeVisible();
+    await page.clock.fastForward(10_000);
+    await expect(animation).toBeHidden();
+  }
+});

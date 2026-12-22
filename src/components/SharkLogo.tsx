@@ -75,9 +75,7 @@ export function SharkLogo() {
         onPointerEnter={event => {
           if (event.pointerType === 'mouse') play(event.currentTarget);
         }}
-        onPointerUp={event => {
-          if (event.pointerType !== 'mouse' && event.isPrimary) play(event.currentTarget);
-        }}
+        onClick={event => play(event.currentTarget)}
       />
       <canvas
         ref={canvasRef}
