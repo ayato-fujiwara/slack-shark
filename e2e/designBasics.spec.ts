@@ -60,29 +60,39 @@ test('編集画面の文字は12px以上、操作部品は24px以上になる', 
   }
 });
 
-test('見本は選択中とポインターを載せたものだけが動く', async ({ page }) => {
+test('見本はポインターを載せなくてもすべて動く', async ({ page }) => {
   await openSample(page);
   await page.mouse.move(700, 500);
-  expect(await movingTiles(page)).toEqual(['回転']);
-  await tiles(page).filter({ hasText: 'バウンス' }).hover();
-  expect(await movingTiles(page)).toEqual(['回転', 'バウンス']);
-  await page.mouse.move(700, 500);
-  // The sample returns to its still frame on the next paint.
-  await expect.poll(() => movingTiles(page)).toEqual(['回転']);
-  // Every still frame shows the subject.
-  const blank = await tiles(page).evaluateAll(buttons => buttons.filter(button => {
-    const canvas = button.querySelector('canvas')!;
-    const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
-    let opaque = 0;
-    for (let i = 3; i < data.length; i += 4) if (data[i] > 32) opaque++;
-    return opaque < canvas.width * canvas.height * 0.03;
-  }).map(button => button.textContent));
-  expect(blank).toEqual([]);
+  const names = (await tiles(page).allTextContents()).map(name => name.trim());
+  expect(names.length).toBeGreaterThan(20);
+  // Some motions pause within their loop, so collect the ones seen moving. Tiles below the fold play once scrolled to.
+  const seen = new Set<string>();
+  for (const end of [tiles(page).first(), tiles(page).last()]) {
+    await end.scrollIntoViewIfNeeded();
+    for (let i = 0; i < 6; i++) for (const name of await movingTiles(page)) seen.add(name);
+  }
+  expect(names.filter(name => !seen.has(name))).toEqual(['静止画']);
+});
+
+test('見本を選んでも、ほかの見本は最初に戻らない', async ({ page }) => {
+  // Install before loading. A real frame queued earlier would still paint after the pause.
+  await page.clock.install();
+  await openSample(page);
+  await page.clock.pauseAt(Date.now() + 10_000);
+  // Jump once so the samples are painted at exactly the time the clock stops.
+  await page.clock.fastForward(300);
+  const bounce = () => tiles(page).filter({ hasText: 'バウンス' }).locator('canvas')
+    .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  const before = await bounce();
+  const swing = tiles(page).filter({ hasText: 'スイング' });
+  await swing.click();
+  await expect(swing).toHaveAttribute('aria-pressed', 'true');
+  expect(await bounce()).toBe(before);
 });
 
 test.describe('動きを減らす設定', () => {
   test.use({ reducedMotion: 'reduce' });
-  test('選択中の1つ以外の見本は動かない', async ({ page }) => {
+  test('選択中の1つ以外の見本は動かず、静止していても絵が見える', async ({ page }) => {
     await openSample(page);
     await tiles(page).filter({ hasText: 'バウンス' }).hover();
     expect(await movingTiles(page)).toEqual(['回転']);
@@ -90,5 +100,14 @@ test.describe('動きを減らす設定', () => {
     await page.mouse.move(700, 500);
     await expect(page.getByRole('button', { name: 'GIF保存' })).toBeEnabled();
     expect(await movingTiles(page)).toEqual(['スイング']);
+    // Every still frame shows the subject.
+    const blank = await tiles(page).evaluateAll(buttons => buttons.filter(button => {
+      const canvas = button.querySelector('canvas')!;
+      const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+      let opaque = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i] > 32) opaque++;
+      return opaque < canvas.width * canvas.height * 0.03;
+    }).map(button => button.textContent));
+    expect(blank).toEqual([]);
   });
 });

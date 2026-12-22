@@ -2,6 +2,15 @@
 
 [GitHub Releases](https://github.com/ayato-fujiwara/slack-shark/releases) の変更点を日本語で紹介します。初版の内容は [CHANGELOG.md](CHANGELOG.md) に基づいています。
 
+## v0.5.1
+
+2026年12月22日 · [英語の原文を読む](https://github.com/ayato-fujiwara/slack-shark/releases/tag/v0.5.1)
+
+### 不具合の修正
+
+- モーション一覧の見本が、ポインターを載せなくてもすべて動くようになりました。スマホでも、選ぶ前に動きを見比べられます。OSの動きを減らす設定では、選択中のものだけが動きます。
+- 輪郭が見えにくいときに出る「白フチを付ける」「黒フチを付ける」を、押せるとわかるボタンの形にしました。
+
 ## v0.5.0
 
 2026年12月20日 · [英語の原文を読む](https://github.com/ayato-fujiwara/slack-shark/releases/tag/v0.5.0)
